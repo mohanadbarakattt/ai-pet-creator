@@ -971,7 +971,7 @@ function drawTrayIcon() {
   setTimeout(() => {
     if (firstEver) {
       say('spiky', 'HI!! I\'m Spiky! 🐾 I live here now! I help with writing, translating, errors and your morning briefing!', { sticky: true, kind: 'ai' });
-      setTimeout(() => say('raad', 'Raad. Security and operations. Click us for a menu, double-click to talk, or press Ctrl+Alt+Space. I glance at your screen when it changes: click my 👁️ to turn that off.', { sticky: true, kind: 'ai' }), 3500);
+      setTimeout(() => say('raad', 'Raad. Security and operations. Click us for a menu, double-click to talk, or press Ctrl+Alt+Space. Want me to keep an eye on your screen? Click my 👁️.', { sticky: true, kind: 'ai' }), 3500);
     } else if (away > 20) {
       say('spiky', `YOU'RE BACK!! It's been ${away > 48 ? Math.round(away / 24) + ' days' : Math.round(away) + ' hours'}!! 😭🎉`);
       World.pets.spiky.trick('zoomies');
