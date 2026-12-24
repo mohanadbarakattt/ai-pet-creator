@@ -1,0 +1,15 @@
+{
+  "_help": "Projects the dogs can open for you. Say 'open my app' or use the right-click menu. Every field except name is optional.",
+  "projects": [
+    {
+      "name": "My App",
+      "aliases": [
+        "app",
+        "my app"
+      ],
+      "folder": "",
+      "repo": "",
+      "site": "https://example.com"
+    }
+  ]
+}
