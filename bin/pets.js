@@ -1,26 +1,26 @@
 #!/usr/bin/env node
-// CLI for Claude Code (or you) to use Raad & Spiky's eyes and hands.
+// CLI for Claude Code (or you) to use your pets' eyes and hands.
 //   node pets.js look                      -> saves a screenshot, prints its path + active window
 //   node pets.js window                    -> active window
 //   node pets.js seen                      -> what the always-on watcher saw last + recent windows
-//   node pets.js do "task" [--dog spiky] [--no-screen]  -> dogs do a GUI task (asks the user before risky steps), prints report
-//   node pets.js say "text" [--dog raad]   -> a dog says something on screen (e.g. "done, come check")
+//   node pets.js do "task" [--pet two] [--no-screen]  -> a pet does a GUI task (asks the user before risky steps), prints report
+//   node pets.js say "text" [--pet two]   -> a pet says something on screen (e.g. "done, come check")
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 
-const info = path.join(process.env.APPDATA || '', 'raad-and-spiky', 'bridge.json');
+const info = path.join(process.env.APPDATA || '', 'ai-pet-creator', 'bridge.json');
 const args = process.argv.slice(2);
 const cmd = args[0];
 const flag = n => args.includes(n);
 const opt = n => { const i = args.indexOf(n); return i > -1 ? args[i + 1] : undefined; };
-const text = args.slice(1).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && all[i - 1] === '--dog')).join(' ');
+const text = args.slice(1).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && all[i - 1] === '--pet')).join(' ');
 
 if (!cmd || !['look', 'window', 'seen', 'do', 'say', 'health'].includes(cmd)) {
-  console.log('usage: pets look | window | seen | do "task" [--dog spiky] [--no-screen] | say "text" [--dog raad]');
+  console.log('usage: pets look | window | seen | do "task" [--pet two] [--no-screen] | say "text" [--pet two]');
   process.exit(1);
 }
-if (!fs.existsSync(info)) { console.error('Raad & Spiky is not running. Start it from the Desktop shortcut "Raad & Spiky".'); process.exit(2); }
+if (!fs.existsSync(info)) { console.error('Your pet is not running. Start it from the Desktop shortcut "AI Pet", or with npm start.'); process.exit(2); }
 const { port, token } = JSON.parse(fs.readFileSync(info, 'utf8'));
 
 function call(method, p, payload) {
@@ -40,8 +40,8 @@ function call(method, p, payload) {
     let r;
     if (cmd === 'do') {
       if (!text) throw new Error('give the task in quotes');
-      r = await call('POST', '/do', { task: text, dog: opt('--dog') || 'raad', screen: !flag('--no-screen') });
-    } else if (cmd === 'say') r = await call('POST', '/say', { text, dog: opt('--dog') || 'spiky' });
+      r = await call('POST', '/do', { task: text, pet: opt('--pet') || 'one', screen: !flag('--no-screen') });
+    } else if (cmd === 'say') r = await call('POST', '/say', { text, pet: opt('--pet') || 'one' });
     else r = await call('GET', '/' + cmd);
     const b = r.body;
     if (cmd === 'look' && b.path) console.log(`Screenshot: ${b.path}\nSize: ${b.width}x${b.height}\nActive window: ${b.window}\n(Read the image file to see the screen.)`);
@@ -49,7 +49,7 @@ function call(method, p, payload) {
     else console.log(typeof b === 'string' ? b : JSON.stringify(b, null, 2));
     process.exit(r.code < 300 ? 0 : 3);
   } catch (e) {
-    console.error(/ECONNREFUSED/.test(e.message) ? 'Raad & Spiky is not running. Start it from the Desktop shortcut.' : e.message);
+    console.error(/ECONNREFUSED/.test(e.message) ? 'Your pet is not running. Start it from the Desktop shortcut "AI Pet", or with npm start.' : e.message);
     process.exit(2);
   }
 })();

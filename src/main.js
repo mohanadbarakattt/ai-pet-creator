@@ -1,4 +1,4 @@
-// Raad & Spiky: desktop dogs with Claude as their brain.
+// AI Pet Creator: make a desktop pet with Claude as its brain.
 const electron = require('electron');
 const { app, BrowserWindow, Tray, Menu, nativeImage, globalShortcut, ipcMain, screen, shell } = electron;
 const path = require('path');
@@ -9,8 +9,11 @@ const { PetBrain, grokSearch } = require('./agent');
 const { Projects } = require('./projects');
 const { startBridge } = require('./bridge');
 const { ClaudeCodeWatcher } = require('./ccwatch');
+const { cleanPack } = require('../renderer/config');
 
-app.setAppUserModelId('com.mbai.raad-and-spiky');
+if (process.env.PETS_DATA) app.setPath('userData', path.resolve(process.env.PETS_DATA)); // dev: a separate, throwaway home
+const TESTING = !!process.env.PETS_DATA;
+app.setAppUserModelId('com.mbai.ai-pet-creator');
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 const ROOT = path.join(__dirname, '..');
@@ -22,9 +25,9 @@ const SENSITIVE = /password|passwort|sign[ -]?in|log[ -]?in|bank|wallet|instapay
 function send(channel, payload) { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); }
 
 const ui = {
-  speak: (dog, text, details, extra) => { console.log(`[${dog}] ${text}${details ? ' ---' + details.slice(0, 300) : ''}`); send('speak', { dog, text, details, ...extra }); },
-  emote: (dog, action) => send('emote', { dog, action }),
-  status: (dog, text) => send('status', { dog, text }),
+  speak: (pet, text, details, extra) => { console.log(`[${pet}] ${text}${details ? ' ---' + details.slice(0, 300) : ''}`); send('speak', { pet, text, details, ...extra }); },
+  emote: (pet, action) => send('emote', { pet, action }),
+  status: (pet, text) => send('status', { pet, text }),
   pointAt: (x, y) => send('point', { x, y }),
   hideForCapture: async hidden => { if (!win) return; win.setOpacity(hidden ? 0 : 1); await new Promise(r => setTimeout(r, hidden ? 120 : 0)); },
   askPermission: req => new Promise(resolve => {
@@ -32,7 +35,7 @@ const ui = {
     const finish = answer => { if (pendingPerms.delete(id)) { send('perm-close', { id }); resolve(answer); } };
     pendingPerms.set(id, finish);
     console.log(`[permission ${id}] ${req.summary} (${req.reason})`);
-    send('perm-ask', { id, dog: req.dog, summary: req.summary, reason: req.reason, risk: req.risk });
+    send('perm-ask', { id, pet: req.pet, summary: req.summary, reason: req.reason, risk: req.risk });
     win?.showInactive();
     req.signal?.addEventListener('abort', () => finish('deny'));
     setTimeout(() => finish('deny'), 5 * 60 * 1000);
@@ -46,7 +49,7 @@ function createWindow() {
     x: wa.x, y: wa.y, width: wa.width, height: wa.height,
     transparent: true, frame: false, resizable: false, movable: false, hasShadow: false,
     skipTaskbar: true, alwaysOnTop: store.get().settings.onTop, focusable: true, show: false,
-    backgroundColor: '#00000000', title: 'Raad & Spiky',
+    backgroundColor: '#00000000', title: 'AI Pet',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   if (store.get().settings.onTop) win.setAlwaysOnTop(true, 'floating');
@@ -74,18 +77,20 @@ function toggleSetting(key) {
 }
 
 function setAutostart(on) {
+  if (TESTING) return;
   const args = app.isPackaged ? [] : [ROOT];
   app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args });
 }
 
 function ensureDesktopShortcut() {
-  const lnk = path.join(app.getPath('desktop'), 'Raad & Spiky.lnk');
+  if (TESTING) return;
+  const lnk = path.join(app.getPath('desktop'), 'AI Pet.lnk');
   if (fs.existsSync(lnk)) return;
   const icon = path.join(ROOT, 'assets', 'paw.ico');
   try {
     shell.writeShortcutLink(lnk, {
       target: process.execPath, args: app.isPackaged ? '' : `"${ROOT}"`, cwd: ROOT,
-      description: 'Raad & Spiky — your desktop dogs', ...(fs.existsSync(icon) ? { icon, iconIndex: 0 } : {}),
+      description: 'Your desktop pet', ...(fs.existsSync(icon) ? { icon, iconIndex: 0 } : {}),
     });
   } catch (e) { console.error('shortcut', e); }
 }
@@ -95,11 +100,15 @@ function hideFor(minutes) {
   clearTimeout(hideTimer); // hiding twice / showing early must not leave an old "we're back" timer running
   store.update(s => { s.settings.hiddenUntil = Date.now() + minutes * 60000; });
   win.hide();
-  hideTimer = setTimeout(() => { hideTimer = null; store.update(s => { s.settings.hiddenUntil = 0; }); win.showInactive(); buildTray(); ui.speak('spiky', "We're baaack! 🐾"); }, minutes * 60000);
+  hideTimer = setTimeout(() => { hideTimer = null; store.update(s => { s.settings.hiddenUntil = 0; }); win.showInactive(); buildTray(); ui.speak('one', "I'm back! 🐾"); }, minutes * 60000);
   buildTray();
 }
 
 function showPets() { clearTimeout(hideTimer); hideTimer = null; store.update(s => { s.settings.hiddenUntil = 0; }); win.showInactive(); buildTray(); }
+
+const pack = () => store.get().pack || [];
+/** Who speaks for a job: 'guard' = calm one if there is one, 'helper' = the other. */
+const who = role => { const calm = pack().find(p => p.personality === 'calm'); return ((role === 'guard' ? calm : pack().find(p => p !== calm)) || pack()[0])?.id || 'one'; };
 
 const SETTABLE = { focus: 'boolean', chatty: ['silent', 'quiet', 'normal'], size: ['small', 'medium', 'large'], ccAlerts: 'boolean', watch: 'boolean', onTop: 'boolean', autostart: 'boolean' };
 function setSetting(key, value) {
@@ -113,29 +122,30 @@ function setSetting(key, value) {
   buildTray();
 }
 
-function talk(withScreen = false, dog) { showPets(); send('open-chat', { withScreen, dog }); }
+function talk(withScreen = false, pet = 'one') { showPets(); if (pack().length) send('open-chat', { withScreen, pet }); else send('create'); }
 
-const BRIEFING = `Morning briefing please. Do this quickly and read-only:
-1) Google Calendar: my events today and tomorrow morning (Africa/Cairo time).
+const BRIEFING = () => `Morning briefing please. Do this quickly and read-only:
+1) Google Calendar: my events today and tomorrow morning (${Intl.DateTimeFormat().resolvedOptions().timeZone} time).
 2) Gmail: important unread emails from the last 24 hours (skip newsletters/promotions). For any that clearly need a reply, offer to make a draft — do not create drafts yet.
-3) Pending work: check grok-hq (grok_hq_search "inbox" or recent) and git status of my project folders for uncommitted work or unpushed branches.
-Spiky presents it: one short hype line in the bubble, then "---" and a tidy list grouped by Today / Emails / Pending, most urgent first. If Gmail or Calendar aren't connected, say so in one line and continue.`;
+3) Pending work: git status of my project folders for uncommitted work or unpushed branches, and recent grok-hq activity if it is installed.
+One short line in character in the bubble, then "---" and a tidy list grouped by Today / Emails / Pending, most urgent first. If Gmail or Calendar aren't connected, say so in one line and continue.`;
 
 function runAction(action, arg) {
   switch (action) {
     case 'briefing':
       store.update(s => { s.stats.lastBriefing = new Date().toISOString(); });
-      return brain.chat(BRIEFING, { dog: 'spiky' });
-    case 'screen-help': return talk(true, 'spiky');
+      return brain.chat(BRIEFING(), { pet: who('helper') });
+    case 'screen-help': return talk(true, who('helper'));
     case 'project': return openProject(arg);
     case 'handoff':
-      return brain.chat(`Make a handoff note for another AI tool (Codex, Cursor or Grok) about what I'm working on right now. Look at my screen and recent grok-hq activity. Format after "---": Goal, Current state, Files/links, Next steps, Gotchas. Keep it under 200 words. Then copy it to my clipboard using a shell command (Set-Clipboard).`, { dog: 'raad', withScreen: true });
+      return brain.chat(`Make a handoff note for another AI tool (Codex, Cursor or Grok) about what I'm working on right now. Look at my screen and recent grok-hq activity. Format after "---": Goal, Current state, Files/links, Next steps, Gotchas. Keep it under 200 words. Then copy it to my clipboard using a shell command (Set-Clipboard).`, { pet: who('guard'), withScreen: true });
     case 'stop': brain.stop(); for (const f of pendingPerms.values()) f('deny'); return;
-    case 'new-chat': brain.newConversation(); return ui.speak('spiky', 'Fresh start! I already forgot everything. Except treats. Never treats. 🦴');
+    case 'new-chat': brain.newConversation(); return ui.speak('one', 'Fresh start. I forgot that conversation.');
     case 'hide': return hideFor(arg || 60);
     case 'toggle-watch':
       toggleSetting('watch');
-      return ui.speak('raad', store.get().settings.watch ? 'Eyes on. I glance at the screen when it changes. I can look, not touch.' : 'Eyes off. Not watching.');
+      return ui.speak(who('guard'), store.get().settings.watch ? 'Eyes on. I glance at the screen when it changes. I can look, not touch.' : 'Eyes off. Not watching.');
+    case 'create': showPets(); return send('create');
     case 'open': return brain.openTarget(String(arg || ''));
     case 'quit': return app.quit();
   }
@@ -143,42 +153,42 @@ function runAction(action, arg) {
 
 async function openProject(name) {
   const p = projects.find(name);
-  if (!p) return ui.speak('raad', `No project called "${name}". Edit projects.json to add it.`);
-  ui.emote('raad', 'zoomies');
+  if (!p) return ui.speak(who('guard'), `No project called "${name}". Edit projects.json to add it.`);
+  ui.emote(who('guard'), 'zoomies');
   const msg = await brain.openTarget(p.name);
   const st = await projects.status(p);
   let text = `${p.name}: opened.`;
   if (st) text += ` Branch ${st.branch.split('...')[0]}${st.changes ? `, ${st.changes} uncommitted change${st.changes > 1 ? 's' : ''}` : ', clean'}. Last commit: ${st.last}.`;
-  ui.speak('raad', text, msg, { offer: p.site ? `Check if ${p.name} is healthy: is ${p.site} up, and what is the latest Vercel deployment status? Keep it short.` : null, offerLabel: 'Check deploy' });
+  ui.speak(who('guard'), text, msg, { offer: p.site ? `Check if ${p.name} is healthy: is ${p.site} up, and what is the latest Vercel deployment status? Keep it short.` : null, offerLabel: 'Check deploy' });
 }
 
-function summon(dog) {
-  if (!win) return;
+function summon(pet) {
+  if (!win || !pack().some(p => p.id === pet)) return;
   if (!win.isVisible()) showPets();
   const c = screen.getCursorScreenPoint();
   const b = win.getBounds();
   win.focus();
-  win.webContents.send('summon', { dog, x: c.x - b.x, y: c.y - b.y });
+  win.webContents.send('summon', { pet, x: c.x - b.x, y: c.y - b.y });
 }
 
 function buildTray() {
   const s = store.get().settings;
   const projectItems = projects.list.map(p => ({ label: p.name, click: () => openProject(p.name) }));
   const menu = Menu.buildFromTemplate([
-    { label: 'Talk to the dogs        Ctrl+Alt+Space', click: () => talk(false) },
-    { label: 'Help with my screen     Ctrl+Alt+D', click: () => talk(true, 'spiky') },
-    { label: 'Raad, come here           Ctrl+Alt+R', click: () => summon('raad') },
-    { label: 'Spiky, come here          Ctrl+Alt+S', click: () => summon('spiky') },
+    { label: 'Talk                              Ctrl+Alt+Space', click: () => talk(false) },
+    { label: 'Help with my screen     Ctrl+Alt+D', click: () => talk(true, who('helper')) },
+    ...pack().map((p, i) => ({ label: `${p.name}, come here        Ctrl+Alt+${i + 1}`, click: () => summon(p.id) })),
+    { label: 'Pet creator…', click: () => runAction('create') },
     { label: 'Morning briefing', click: () => runAction('briefing') },
     { label: 'Projects', submenu: [...projectItems, { type: 'separator' }, { label: 'Edit project list…', click: () => shell.openPath(path.join(ROOT, 'projects.json')) }] },
     { label: 'Handoff note for another AI', click: () => runAction('handoff') },
     { type: 'separator' },
-    { label: 'Focus mode (quiet dogs)', type: 'checkbox', checked: !!s.focus, click: () => setSetting('focus', !s.focus) },
+    { label: 'Focus mode (quiet)', type: 'checkbox', checked: !!s.focus, click: () => setSetting('focus', !s.focus) },
     { label: 'Watch my screen (look only)', type: 'checkbox', checked: s.watch, click: () => runAction('toggle-watch') },
     { label: 'Tell me when Claude Code finishes', type: 'checkbox', checked: s.ccAlerts !== false, click: () => setSetting('ccAlerts', s.ccAlerts === false) },
     { label: 'Always on top', type: 'checkbox', checked: s.onTop, click: () => toggleSetting('onTop') },
     { label: 'Start with Windows', type: 'checkbox', checked: s.autostart, click: () => toggleSetting('autostart') },
-    { label: s.hiddenUntil > Date.now() ? 'Show the dogs' : 'Hide for 1 hour        Ctrl+Alt+H', click: () => (s.hiddenUntil > Date.now() ? showPets() : hideFor(60)) },
+    { label: s.hiddenUntil > Date.now() ? 'Show' : 'Hide for 1 hour        Ctrl+Alt+H', click: () => (s.hiddenUntil > Date.now() ? showPets() : hideFor(60)) },
     { type: 'separator' },
     { label: 'Stop current task', click: () => runAction('stop') },
     { label: 'New conversation', click: () => runAction('new-chat') },
@@ -190,7 +200,7 @@ function buildTray() {
 // ---------- always-on watching + active window tracking ----------
 const watch = { lastGlance: 0, lastThumb: null, lastTitle: '', recent: [], log: [], ai: {}, lastSpoke: 0, glancing: false, wasIdle: false };
 
-// Which AI tool (if any) a window belongs to, so the dogs know when you're working with other AIs.
+// Which AI tool (if any) a window belongs to, so the pets know when you're working with other AIs.
 const AI_TOOLS = [
   ['Claude', /\bclaude\b/i], ['ChatGPT', /chatgpt|chat\.openai/i], ['Codex', /\bcodex\b/i], ['Cursor', /\bcursor\b/i],
   ['Grok', /\bgrok\b/i], ['Gemini', /\bgemini\b/i], ['Copilot', /copilot/i], ['Perplexity', /perplexity/i],
@@ -238,7 +248,7 @@ async function tick() {
     send('window', { title: w.title, process: w.process });
   }
   // when watching is on: idle or hidden doesn't stop the eyes (unchanged screens are skipped below, so it costs nothing)
-  if (!s.watch || brain.busy || watch.glancing) return;
+  if (!s.watch || !pack().length || brain.busy || watch.glancing) return;
   if (SENSITIVE.test(w.title)) { send('watching', { state: 'private' }); return; }
   const since = Date.now() - watch.lastGlance;
   if (since < s.watchSeconds * 1000) return;
@@ -268,9 +278,9 @@ async function tick() {
     const gap = urgent ? 90 * 1000 : s.chatty === 'quiet' ? 10 * 60 * 1000 : 3 * 60 * 1000;
     if (r && r.speak && r.text && allowed && !idle && s.hiddenUntil < Date.now() && Date.now() - watch.lastSpoke > gap) {
       watch.lastSpoke = Date.now();
-      const dog = r.dog === 'raad' ? 'raad' : 'spiky';
-      if (r.emote) ui.emote(dog, r.emote);
-      ui.speak(dog, String(r.text).slice(0, 200), '', { offer: r.offer || null, offerLabel: 'Help me', offerScreen: true });
+      const pet = brain.petId(r.pet);
+      if (r.emote) ui.emote(pet, r.emote);
+      ui.speak(pet, String(r.text).slice(0, 200), '', { offer: r.offer || null, offerLabel: 'Help me', offerScreen: true });
     }
   } catch (e) {
     console.error('watch', e.message);
@@ -285,27 +295,47 @@ function wireIpc() {
   ipcMain.on('capture-mouse', (_e, on) => { if (win) win.setIgnoreMouseEvents(!on, { forward: true }); });
   ipcMain.on('focus', () => { win?.focus(); });
   ipcMain.on('blur', () => { win?.blur(); });
-  ipcMain.on('chat', (_e, { text, dog, withScreen }) => {
+  ipcMain.on('chat', (_e, { text, pet, withScreen }) => {
     const t = String(text || '').trim();
     if (!t) return;
     const p = projects.find(t);
     if (p) return openProject(p.name);
-    brain.chat(t, { dog, withScreen });
+    brain.chat(t, { pet, withScreen });
   });
   ipcMain.on('perm-answer', (_e, { id, answer }) => { pendingPerms.get(id)?.(answer); });
   ipcMain.on('action', (_e, { action, arg }) => runAction(action, arg));
   ipcMain.on('tray-icon', (_e, dataUrl) => { tray?.setImage(nativeImage.createFromDataURL(dataUrl)); });
   ipcMain.on('state-update', (_e, patch) => {
     store.update(s => {
-      if (patch.pets) for (const d of ['raad', 'spiky']) if (patch.pets[d]) Object.assign(s.pets[d], patch.pets[d]);
+      if (patch.pets) for (const d of ['one', 'two']) if (patch.pets[d]) Object.assign(s.pets[d], patch.pets[d]);
       if (patch.bone && !s.bones.some(b => b.id === patch.bone.id)) s.bones.push({ ...patch.bone, at: new Date().toISOString() });
       if (patch.lastSeen) s.stats.lastSeen = patch.lastSeen;
     });
   });
   ipcMain.handle('get-state', () => ({ ...store.get(), projects: projects.list.map(p => p.name), today: new Date().toISOString() }));
+  ipcMain.handle('save-pack', (_e, raw) => {
+    const next = cleanPack(raw);
+    if (!next.length) return null;
+    const first = !pack().length;
+    store.update(s => { s.pack = next; s.sessionId = null; }); // new character = new conversation
+    store.flush();
+    registerSummons(); buildTray();
+    tray.setToolTip(next.map(p => p.name).join(' & '));
+    if (first) ensureDesktopShortcut();
+    return next;
+  });
   ipcMain.handle('grok-search', (_e, terms) => grokSearch(terms));
   ipcMain.handle('get-activity', () => store.get().activity || []);
   ipcMain.on('set-setting', (_e, { key, value }) => setSetting(key, value));
+}
+
+// "come here": the pet runs to your mouse and opens its menu (arrow keys + Enter to pick)
+function registerSummons() {
+  ['one', 'two'].forEach((id, i) => {
+    const key = `Control+Alt+${i + 1}`;
+    globalShortcut.unregister(key);
+    if (pack().some(p => p.id === id) && !globalShortcut.register(key, () => summon(id))) console.error('[shortcut] taken:', key);
+  });
 }
 
 app.whenReady().then(() => {
@@ -315,19 +345,16 @@ app.whenReady().then(() => {
   brain = new PetBrain({ electron, store, helper, ui, projects });
   createWindow();
   tray = new Tray(nativeImage.createEmpty());
-  tray.setToolTip('Raad & Spiky');
+  tray.setToolTip(pack().map(p => p.name).join(' & ') || 'AI Pet Creator');
   tray.on('click', () => talk(false));
   buildTray();
   wireIpc();
   globalShortcut.register('Control+Alt+Space', () => talk(false));
-  globalShortcut.register('Control+Alt+D', () => talk(true, 'spiky'));
+  globalShortcut.register('Control+Alt+D', () => talk(true, who('helper')));
   globalShortcut.register('Control+Alt+H', () => (win.isVisible() ? hideFor(60) : showPets()));
-  // "come here": the dog runs to your mouse and opens its menu (arrow keys + Enter to pick)
-  for (const [key, dog] of [['Control+Alt+R', 'raad'], ['Control+Alt+S', 'spiky']]) {
-    if (!globalShortcut.register(key, () => summon(dog))) console.error('[shortcut] taken:', key);
-  }
+  registerSummons();
   if (store.get().settings.autostart) setAutostart(true);
-  ensureDesktopShortcut();
+  if (pack().length) ensureDesktopShortcut();
   brain.getScreenContext = screenContext;
   startBridge({ app, electron, brain, helper, ui, captureScreen, getSeen: () => ({ last: watch.lastSeen || null, recentWindows: watch.recent }) });
   setInterval(tick, 4000);
@@ -337,34 +364,17 @@ app.whenReady().then(() => {
     isLooking: () => /^claude$/i.test(watch.lastProcess || ''),
     onEvent: ev => {
       const s = store.get().settings;
-      if (s.ccAlerts === false || s.hiddenUntil > Date.now()) return;
+      if (!pack().length || s.ccAlerts === false || s.hiddenUntil > Date.now()) return;
       console.log(`[ccwatch] ${ev.kind} ${ev.project}`);
-      if (ev.kind === 'done') ui.speak('spiky', `Claude Code finished in ${ev.project} ✅`, ev.summary ? `**Last message:** ${ev.summary}${ev.summary.length >= 160 ? '…' : ''}` : '', { cc: true });
-      else ui.speak('raad', `Boss. Claude Code in ${ev.project} is waiting for your answer.`, '', { cc: true });
-      ui.emote(ev.kind === 'done' ? 'spiky' : 'raad', ev.kind === 'done' ? 'wag' : 'bark');
+      if (ev.kind === 'done') ui.speak(who('helper'), `Claude Code finished in ${ev.project} ✅`, ev.summary ? `**Last message:** ${ev.summary}${ev.summary.length >= 160 ? '…' : ''}` : '', { cc: true });
+      else ui.speak(who('guard'), `Claude Code in ${ev.project} is waiting for your answer.`, '', { cc: true });
+      ui.emote(who(ev.kind === 'done' ? 'helper' : 'guard'), ev.kind === 'done' ? 'wag' : 'bark');
     },
   }).start();
-  // dev: PETS_UI_TEST=dir opens the menu, Settings and Today panels and saves screenshots there
-  if (process.env.PETS_UI_TEST) setTimeout(async () => {
-    const out = process.env.PETS_UI_TEST;
-    const shot = async name => { const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(out, name + '.png'), img.toPNG()); };
-    const js = code => win.webContents.executeJavaScript(code).catch(e => console.error('[ui-test]', e.message));
-    await js(`(() => { const p = World.pets.raad; p.setMode('sit', 999); openMenu('raad', p.x, GROUND() - p.box.height); })()`);
-    await new Promise(r => setTimeout(r, 500)); await shot('menu');
-    await js('closeMenu(); openSettings()'); await new Promise(r => setTimeout(r, 500)); await shot('settings');
-    await js('openToday()'); await new Promise(r => setTimeout(r, 800)); await shot('today');
-    await js(`document.querySelector('.panel')?.remove(); for (let i = 0; i < 6; i++) dropTreat('spiky'); 'ok'`);
-    await new Promise(r => setTimeout(r, 2500)); await shot('treats');
-    await js(`JSON.stringify({ q: queues.spiky.length, bubble: bubbles.spiky && bubbles.spiky.textContent })`).then(r => console.log('[ui-test] after 6 treats:', r));
-    await js(`World.pets.raad.y = 0; doTrick('raad', 'attack'); throwBall(innerWidth / 2, 300, 300, -400); 'ok'`);
-    await new Promise(r => setTimeout(r, 900)); await shot('attack');
-    await new Promise(r => setTimeout(r, 2500));
-    await js(`summonTo('spiky', 300); localCommand('moonwalk', 'spiky'); localCommand('say cheese', 'raad'); World.pets.raad.trick('stalk'); World.pets.raad.trick('sneeze'); nextEvent = 0; settings.focus = false; worldEvent(); JSON.stringify({ raad: World.pets.raad.mode, spiky: World.pets.spiky.mode })`).then(r => console.log('[ui-test] modes:', r));
-    await new Promise(r => setTimeout(r, 3000)); await shot('eggs');
-    console.log('[ui-test] done');
-  }, 5000);
+  // dev: PETS_UI_TEST=dir walks through the creator, menu, settings and games, and saves screenshots there
+  if (process.env.PETS_UI_TEST) setTimeout(() => require('../tools/ui-test')({ win, out: process.env.PETS_UI_TEST, app }).catch(e => { console.error('[ui-test]', e); app.exit(1); }), 2500);
   // dev: PETS_TEST="message" sends a chat on startup (used to test the brain end to end)
-  if (process.env.PETS_TEST) setTimeout(() => brain.chat(process.env.PETS_TEST, { dog: 'raad', withScreen: !!process.env.PETS_TEST_SCREEN }), 6000);
+  if (process.env.PETS_TEST) setTimeout(() => brain.chat(process.env.PETS_TEST, { withScreen: !!process.env.PETS_TEST_SCREEN }), 6000);
 });
 
 app.on('second-instance', () => talk(false));

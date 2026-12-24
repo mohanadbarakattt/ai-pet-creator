@@ -1,19 +1,7 @@
-// Procedural cartoon dogs, side view, facing right. Origin = paws on the ground, centre of body.
+// Procedural cartoon pets, side view, facing right. Origin = paws on the ground, centre of body.
 // Everything is drawn from a few numbers (pose blend, leg phase, tail, head...) so any animation
-// is just changing numbers over time.
-
-const BREEDS = {
-  raad: { // Dobermann, natural (uncropped): tall, lean, black & tan, big soft drop ears, full long tail
-    body: '#1f1c22', body2: '#2c2830', tan: '#b5622b', tan2: '#cf7a3d', nose: '#0d0c0e', eye: '#2a1608',
-    bodyL: 56, bodyR: 15, legL: 41, legW: 8, neck: 22, head: 14, muzzle: 16, earType: 'drop', // athletic, square Dobermann build (cartoon: slightly bigger head)
-    tailType: 'curl', muscular: true, collar: '#c62d2d', tag: '#f4d35e',
-  },
-  spiky: { // Golden retriever: fluffy, golden, floppy ears, plume tail
-    body: '#dc9e45', body2: '#c98a33', tan: '#f3cf86', tan2: '#f7deaa', nose: '#2a1a12', eye: '#2a1608',
-    bodyL: 66, bodyR: 19, legL: 28, legW: 9, neck: 16, head: 16.5, muzzle: 13, earType: 'floppy',
-    tailType: 'plume', collar: '#2d7dd2', tag: '#f4d35e',
-  },
-};
+// is just changing numbers over time. The look (sizes, colours, ears, tail) comes from PetConfig.lookOf().
+/* global PetConfig */
 
 const TAIL_CURL_ROT = 0.6;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -51,8 +39,7 @@ function leg(ctx, J, P, w, color, lower, bend, fluffy) {
  *       headLook(-1..1 up/down), mouth(0..1), tongue, eyes(0 open..1 closed), ear(0..1 perk), squash,
  *       hat, cape, glasses, ball, crown, dizzy, blush, t }
  */
-function drawDog(ctx, id, x, groundY, dir, size, s) {
-  const B = BREEDS[id];
+function drawPet(ctx, B, x, groundY, dir, size, s) {
   const { bodyL, bodyR, legL, legW } = B;
   ctx.save();
   ctx.translate(x, groundY);
@@ -114,13 +101,14 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
   if (crouch) { frontA[0] += crouch * 8; frontB[0] += crouch * 6; hindA[0] -= crouch * 4; hindB[0] -= crouch * 4; }
 
   const far = B.body2, near = B.body;
-  const sock = id === 'raad' ? B.tan : null;
-  const fluff = id === 'spiky' ? B.tan : null;
+  const sock = B.socks ? B.tan : null;
+  const farSock = sock && PetConfig.shade(sock, -0.18);
+  const fluff = B.fluffy && !B.short ? B.tan : null;
   const sitBend = Math.max(s.sit, s.beg);
 
   // far legs (darker)
-  leg(ctx, [hip[0] + 2, hip[1] + 4], hindB, legW, far, sock && '#9a5225', 5 + sitBend * 9, fluff);
-  leg(ctx, [sh[0] - 2, sh[1] + 4], frontB, legW * 0.9, far, sock && '#9a5225', -3 - s.beg * 6, fluff);
+  leg(ctx, [hip[0] + 2, hip[1] + 4], hindB, legW, far, farSock, 5 + sitBend * 9, fluff);
+  leg(ctx, [sh[0] - 2, sh[1] + 4], frontB, legW * 0.9, far, farSock, -3 - s.beg * 6, fluff);
 
   // tail
   const tailBase = [hip[0] - 4 + Math.cos(ang) * -2, hip[1] - bodyR * 0.35];
@@ -139,10 +127,12 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
       ctx.lineWidth = lerp(7, 3, i / N);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
+  } else if (B.tailType === 'puff') {
+    ellipse(ctx, -5, 1, 9, 8.5, 0, B.tan); ellipse(ctx, -3, 3, 6, 5.5, 0, B.tan2);
   } else if (B.tailType === 'stub') {
     ctx.strokeStyle = B.body; ctx.lineWidth = 5; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-13, 0); ctx.stroke();
-  } else if (B.tailType === 'long') { // natural Dobermann tail: long, thin, tapering, gentle curve at the tip
+  } else if (B.tailType === 'long') { // long, thin, tapering, gentle curve at the tip
     const curl = Math.sin(s.t * (s.tailSpeed || 6) + 1) * 3 * (s.tail || 0.3);
     const P = [[0, 0], [-15, -2], [-31, 6 + curl], [-44, -3 + curl * 1.6]];
     const at = u => { const v = 1 - u; return [0, 1].map(k => v * v * v * P[0][k] + 3 * v * v * u * P[1][k] + 3 * v * u * u * P[2][k] + u * u * u * P[3][k]); };
@@ -165,14 +155,13 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
   ctx.restore();
 
   // body
-  ellipse(ctx, centre[0], centre[1], bodyL * 0.53, id === 'raad' ? bodyR * 0.88 : bodyR, ang, near); // Raad: lean, tucked-up waist
-  if (id === 'spiky') { // fluffy chest + belly fringe
+  ellipse(ctx, centre[0], centre[1], bodyL * 0.53, B.lean ? bodyR * 0.9 : bodyR, ang, near);
+  if (!B.socks) { // chest + belly
     const [fx, fy] = rot(bodyL * 0.2, bodyR * 0.55, ang);
     ellipse(ctx, centre[0] + fx, centre[1] + fy, bodyL * 0.3, bodyR * 0.45, ang, B.body2);
     ellipse(ctx, sh[0] + 2, sh[1] + 4, 11, 14, ang, B.tan);
   } else {
-    // deep, muscular chest + shoulder and haunch muscles
-    // Dobermann silhouette: deep chest down to the elbows, slim waist, strong rump
+    // deep chest, slim waist, strong rump
     const [dx, dy] = rot(-2, bodyR * 0.55, ang);
     ellipse(ctx, sh[0] + dx, sh[1] + dy * 0.6, bodyR * 0.95, bodyR * 1.05, ang + 0.2, near); // deep chest
     ellipse(ctx, hip[0] + 4, hip[1] - 1, bodyR * 0.95, bodyR * 0.9, ang, near);           // rump
@@ -199,11 +188,11 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
   // --- neck + head ---
   const lieHead = s.lie * (s.sleepHead ? 1 : 0.4);
   const headAng = ang * 0.35 + (s.headLook || 0) * 0.5 + lieHead * 0.25 - s.beg * 0.2;
-  const neckV = id === 'raad' ? rot(7 + crouch * 6, -B.neck * (1.05 - crouch * 0.45), ang * 0.6) : rot(9, -B.neck, ang * 0.6); // Raad: proud, upright neck
+  const neckV = rot(8 + crouch * 6, -B.neck * (1.02 - crouch * 0.45), ang * 0.6);
   const hc = [sh[0] + neckV[0] + 3, sh[1] + neckV[1] + lieHead * (B.neck + 4)];
   ctx.strokeStyle = near; ctx.lineWidth = B.head * 1.15; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(sh[0] - 2, sh[1]); ctx.lineTo(hc[0] - 2, hc[1] + 3); ctx.stroke();
-  if (id === 'spiky') { ctx.strokeStyle = B.tan; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(sh[0] + 6, sh[1] + 2); ctx.lineTo(hc[0] + 6, hc[1] + 6); ctx.stroke(); }
+  if (B.fluffy) { ctx.strokeStyle = B.tan; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(sh[0] + 6, sh[1] + 2); ctx.lineTo(hc[0] + 6, hc[1] + 6); ctx.stroke(); }
 
   // collar band across the neck (drawn over the neck so it's visible) + hanging tag
   {
@@ -224,7 +213,7 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
   ctx.save();
   ctx.translate(hc[0], hc[1]);
   ctx.rotate(headAng + (s.headTilt || 0));
-  drawHead(ctx, id, B, s);
+  drawHead(ctx, B, s);
   ctx.restore();
 
   ctx.restore();
@@ -236,7 +225,7 @@ function drawDog(ctx, id, x, groundY, dir, size, s) {
   };
 }
 
-function drawHead(ctx, id, B, s) {
+function drawHead(ctx, B, s) {
   const r = B.head;
   // far ear
   if (B.earType === 'pointy') {
@@ -244,15 +233,23 @@ function drawHead(ctx, id, B, s) {
     ctx.fillStyle = B.body2;
     ctx.beginPath(); ctx.moveTo(-6, -r * 0.5); ctx.lineTo(-11, -r - 15 * perk); ctx.lineTo(-1, -r * 0.7); ctx.fill();
   } else if (B.earType === 'drop') {
-    dropEar(ctx, r, s, B.body2, -4, -1.5, 0.12);
+    dropEar(ctx, r, s, B, B.body2, -4, -1.5, 0.12);
+  } else if (B.earType === 'long') {
+    longEar(ctx, r, s, B.body2, null, -5, -0.2);
   } else {
     ctx.fillStyle = B.body2;
     ctx.beginPath(); ctx.ellipse(-7, -r * 0.2, 6, 11, 0.25, 0, Math.PI * 2); ctx.fill();
   }
   const mz = B.muzzle;
   const mouthOpen = s.mouth || 0;
-  if (id === 'raad') {
-    // rounded skull + a long but BLUNT, rounded muzzle (cartoon Dobermann, not a beak)
+  if (B.short) { // cat, rabbit: round face, small muzzle, whiskers
+    ellipse(ctx, 0, 0, r, r * 0.94, 0, B.body);
+    ellipse(ctx, r * 0.6, r * 0.36 + mouthOpen, r * 0.44, r * 0.36, 0.05, B.tan2);
+    ctx.strokeStyle = B.line; ctx.globalAlpha = 0.55; ctx.lineWidth = 0.8;
+    for (const a of [-0.18, 0.05, 0.28]) { ctx.beginPath(); ctx.moveTo(r * 0.5, r * 0.36); ctx.lineTo(r * 0.5 - 13, r * 0.36 + a * 13); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  } else if (B.socks) {
+    // rounded skull + a long but blunt, rounded muzzle
     ellipse(ctx, 0, 0, r, r * 0.9, 0, B.body);
     ellipse(ctx, r * 0.5 + mz * 0.45, r * 0.36 + mouthOpen * 1.5, mz * 0.68, r * 0.42, 0.04, B.tan); // tan lower muzzle / jaw
     ellipse(ctx, r * 0.45 + mz * 0.45, r * 0.08, mz * 0.7, r * 0.4, 0.02, B.body);                   // black top of muzzle
@@ -270,26 +267,26 @@ function drawHead(ctx, id, B, s) {
     ellipse(ctx, r * 0.75 + mz * 0.45, r * 0.85, 3.5, 5, 0.25, '#e8697a');
   }
   // nose
-  const nx = id === 'raad' ? r * 0.45 + mz * 1.02 : r * 0.5 + mz * 1.02;
-  ellipse(ctx, nx, r * 0.02, id === 'raad' ? 4.8 : 4.2, id === 'raad' ? 3.9 : 3.4, 0, B.nose);
-  ellipse(ctx, nx - 0.6, r * -0.1, 1.5, 1, 0, 'rgba(255,255,255,0.5)');
+  const nx = B.short ? r * 0.98 : r * 0.48 + mz * 1.02;
+  ellipse(ctx, nx, B.short ? r * 0.2 : r * 0.02, B.short ? 2.6 : 4.4, B.short ? 2 : 3.6, 0, B.nose);
+  if (!B.short) ellipse(ctx, nx - 0.6, r * -0.1, 1.5, 1, 0, 'rgba(255,255,255,0.5)');
   // eye
   const ex = r * 0.38, ey = -r * 0.22;
   if (s.dizzy) {
-    ctx.strokeStyle = '#111'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = B.line; ctx.lineWidth = 1.5;
     ctx.beginPath(); for (let a = 0; a < 12; a += 0.4) ctx.lineTo(ex + Math.cos(a + s.t * 8) * a * 0.3, ey + Math.sin(a + s.t * 8) * a * 0.3); ctx.stroke();
   } else if ((s.eyes || 0) > 0.6 || s.blink) {
-    ctx.strokeStyle = '#111'; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+    ctx.strokeStyle = B.line; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(ex, ey, 3.2, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
   } else if (s.happyEyes) {
-    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.strokeStyle = B.line; ctx.lineWidth = 2; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.arc(ex, ey + 2, 3.2, 1.15 * Math.PI, 1.85 * Math.PI); ctx.stroke();
   } else {
     ellipse(ctx, ex, ey, 3.6, 4, 0, '#fff');
     ellipse(ctx, ex + 0.9 + (s.lookX || 0) * 1.2, ey + 0.3 + (s.lookY || 0) * 1.2, 2.6, 3, 0, B.eye);
     ellipse(ctx, ex + 1.6, ey - 0.9, 0.9, 0.9, 0, '#fff');
   }
-  if (id === 'raad') { // tan eyebrow dot + serious brow
+  if (B.socks) { // eyebrow dot + serious brow
     ellipse(ctx, ex - 0.5, ey - 6, 2.8, 1.8, 0, B.tan);
     if (s.serious) { ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(ex - 4, ey - 5); ctx.lineTo(ex + 4, ey - 3); ctx.stroke(); }
     ellipse(ctx, r * 0.1, r * 0.55, 4, 3, 0, B.tan); // cheek
@@ -304,10 +301,12 @@ function drawHead(ctx, id, B, s) {
     const perk = 0.75 + (s.ear || 0) * 0.25;
     ctx.fillStyle = B.body;
     ctx.beginPath(); ctx.moveTo(-r * 0.55, -r * 0.45); ctx.lineTo(-r * 0.35, -r - 16 * perk); ctx.lineTo(r * 0.15, -r * 0.6); ctx.fill();
-    ctx.fillStyle = '#6b3a2a';
+    ctx.fillStyle = '#d9949a';
     ctx.beginPath(); ctx.moveTo(-r * 0.35, -r * 0.55); ctx.lineTo(-r * 0.3, -r - 9 * perk); ctx.lineTo(-r * 0.05, -r * 0.6); ctx.fill();
   } else if (B.earType === 'drop') {
-    dropEar(ctx, r, s, B.body, 0, 0, 0);
+    dropEar(ctx, r, s, B, B.ear, 0, 0, 0);
+  } else if (B.earType === 'long') {
+    longEar(ctx, r, s, B.ear, '#e9a9b0', 1, 0);
   } else {
     const flop = Math.sin((s.t || 0) * 7) * 0.15 * (s.stride || 0) - (s.ear || 0) * 0.35;
     ctx.save(); ctx.translate(-r * 0.35, -r * 0.45); ctx.rotate(0.35 + flop);
@@ -342,16 +341,16 @@ function drawHead(ctx, id, B, s) {
   if (s.item) { ctx.font = '16px "Segoe UI Emoji"'; ctx.fillText(s.item, r * 0.4 + B.muzzle * 0.6, r * 1.2); }
 }
 
-// Big natural (uncropped) Dobermann ear: a large soft triangle folded at the top and hanging down by the cheek.
+// Folded ear: a large soft triangle folded at the top and hanging down by the cheek.
 // It swings while walking and lifts a little when alert (s.ear).
-function dropEar(ctx, r, s, color, dx, dy, extraRot) {
+function dropEar(ctx, r, s, B, color, dx, dy, extraRot) {
   const swing = Math.sin((s.t || 0) * 7) * 0.12 * (s.stride || 0);
   const lift = (s.ear || 0) * 0.45;
   ctx.save();
   ctx.translate(-r * 0.38 + dx, -r * 0.78 + dy);
   ctx.rotate(0.22 + swing + lift + extraRot); // alert = ear swings back/up, away from the eye
   ctx.scale(0.78, 0.78); // smaller, neater ears
-  ctx.fillStyle = extraRot ? color : '#3a3540'; // near ear a shade lighter than the head so it reads
+  ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(-r * 0.62, 0);                                               // back of the fold
   ctx.quadraticCurveTo(-r * 0.92, r * 0.85, -r * 0.5, r * 1.45);          // back edge down
@@ -360,12 +359,20 @@ function dropEar(ctx, r, s, color, dx, dy, extraRot) {
   ctx.quadraticCurveTo(0, -r * 0.38, -r * 0.62, 0);                       // rounded fold on top of the head
   ctx.fill();
   if (!extraRot) { // near ear: dark outline + soft fold highlight
-    ctx.strokeStyle = '#0c0b0d'; ctx.lineWidth = 1.3; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.strokeStyle = B.edge; ctx.lineWidth = 1.1; ctx.lineJoin = 'round'; ctx.stroke();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-r * 0.45, r * 0.06); ctx.quadraticCurveTo(-r * 0.05, -r * 0.16, r * 0.45, r * 0.1); ctx.stroke();
   }
   ctx.restore();
 }
 
-window.drawDog = drawDog;
-window.DOG_BREEDS = BREEDS;
+// Tall ear that leans back when running and perks up when alert.
+function longEar(ctx, r, s, color, inner, dx, extraRot) {
+  const flop = Math.sin((s.t || 0) * 7) * 0.12 * (s.stride || 0) - (s.stride || 0) * 0.5 + (s.ear || 0) * 0.12;
+  ctx.save(); ctx.translate(-r * 0.2 + dx, -r * 0.7); ctx.rotate(-0.22 + flop + extraRot);
+  ellipse(ctx, 0, -15, 5.4, 18, 0, color);
+  if (inner) ellipse(ctx, 0.6, -14, 2.6, 13, 0, inner);
+  ctx.restore();
+}
+
+window.drawPet = drawPet;

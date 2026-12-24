@@ -1,16 +1,17 @@
-// Everything the dogs remember between restarts. Plain JSON in the app's data folder.
+// Everything the pets remember between restarts. Plain JSON in the app's data folder.
 const fs = require('fs');
 const path = require('path');
 
 const DEFAULTS = () => ({
   firstMet: new Date().toISOString(),
   sessionId: null,
-  pets: {
-    raad: { happiness: 80, energy: 90, hunger: 20, treats: 0, pets: 0 },
-    spiky: { happiness: 95, energy: 100, hunger: 30, treats: 0, pets: 0 },
+  pack: null,          // the pets this person made (see renderer/config.js); null = show the creator
+  pets: {              // needs and counters, per pet slot
+    one: { happiness: 90, energy: 95, hunger: 25, treats: 0, pets: 0 },
+    two: { happiness: 80, energy: 90, hunger: 20, treats: 0, pets: 0 },
   },
   bones: [],           // easter eggs found: [{ id, name, at }]
-  memories: [],        // things the boss told them to remember: [{ text, at }]
+  memories: [],        // things the user told them to remember: [{ text, at }]
   settings: {
     watch: false,      // screen watching (opt-in)
     watchSeconds: 90,  // how often they glance at the screen when it changes
