@@ -1,5 +1,5 @@
-// The dogs' bodies and instincts: movement, poses, needs, physics, ball, treats, particles.
-/* global drawDog */
+// The pets' bodies and instincts: movement, poses, needs, physics, ball, treats, particles.
+/* global drawPet, PetConfig, line */
 const cv = document.getElementById('stage');
 const ctx = cv.getContext('2d');
 let W = 0, H = 0;
@@ -12,24 +12,23 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 const GROUND = () => H - 3;
-// overall dog size (1 = original big dogs); set from settings.size
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const World = {
   pets: {}, particles: [], ball: null, treats: [], mouse: { x: -999, y: -999, vx: 0, down: false },
-  userIdle: false, busy: false, hats: {}, accessories: { raad: {}, spiky: {} }, paused: false,
-  onSay: null, // (dog, text) set by ui.js
+  userIdle: false, busy: false, hats: {}, accessories: { one: {}, two: {} }, paused: false,
+  onSay: null, // (pet, text) set by ui.js
   scale: 0.6,
 };
 
 const POSE_KEYS = ['sit', 'lie', 'beg', 'roll', 'mouth', 'ear', 'eyes', 'headLook', 'headTilt', 'tail', 'bodyTilt', 'tailDown', 'crouch'];
 
 class Pet {
-  constructor(id, x) {
-    this.id = id; this.x = x; this.dir = id === 'raad' ? 1 : -1;
-    this.baseSize = id === 'raad' ? 1.05 : 0.97;
+  constructor(cfg, x) {
+    this.id = cfg.id; this.x = x; this.dir = cfg.id === 'one' ? 1 : -1;
+    this.setConfig(cfg);
     this.y = 0; this.vy = 0; this.vx = 0;
     this.phase = 0; this.stride = 0; this.t = 0; this.spin = 0; this.squash = 0;
     this.pose = { sit: 0, lie: 0, beg: 0, roll: 0, mouth: 0, ear: 0.4, eyes: 0, headLook: 0, headTilt: 0, tail: 0.3, bodyTilt: 0, tailDown: 0, crouch: 0 };
@@ -42,8 +41,15 @@ class Pet {
     this.queue = [];
   }
 
-  get other() { return World.pets[this.id === 'raad' ? 'spiky' : 'raad']; }
-  get personality() { return this.id === 'raad' ? 'guard' : 'goofball'; }
+  /** Look and character; can change while the pet is on screen (the creator does this). */
+  setConfig(cfg) {
+    this.cfg = cfg; this.look = PetConfig.lookOf(cfg); this.baseSize = this.look.scale;
+    this.calm = PetConfig.PERSONALITIES[cfg.personality].calm;
+  }
+
+  get other() { return World.pets[this.id === 'one' ? 'two' : 'one']; }
+  /** Say a line from the pet's own personality. */
+  sayLine(kind, how) { World.onSay?.(this.id, line(this.cfg, kind, { other: this.other?.cfg.name }), how); }
 
   setMode(mode, dur = 2, opts = {}) {
     this.mode = mode; this.modeT = 0; this.modeDur = dur; Object.assign(this, { targetX: null }, opts);
@@ -80,15 +86,15 @@ class Pet {
     if (s.energy < 15 || (night && Math.random() < 0.5)) return this.goNap();
     const o = this.other;
     const r = Math.random();
-    if (this.id === 'raad') {
+    if (this.calm) {
       if (r < 0.20) return this.walkTo(rand(60, W - 60), rand(70, 95));                     // brisk patrol
       if (r < 0.36) return this.setMode('sit', rand(6, 14), { flags: { proud: true } });   // guard post, chest out
       if (r < 0.43) return this.setMode('lie', rand(6, 12));
       if (r < 0.49) return this.setMode('sniff', rand(2, 4));
       if (r < 0.55 && World.mouse.y > 0) return this.setMode('watch_cursor', rand(3, 6));
       if (r < 0.58 && s.hunger > 60) return this.setMode('beg', 3, { flags: { hungry: true } });
-      if (r < 0.68 && s.energy > 30) return this.trick('sprint');                            // Dobermann agility: full gallop + hurdle
-      if (r < 0.97) return this.beSilly();                                                   // he's really silly
+      if (r < 0.68 && s.energy > 30) return this.trick('sprint');                            // full gallop + hurdle
+      if (r < 0.97) return this.beSilly();                                                   // calm on the outside only
       return this.setMode('idle', rand(2, 4));
     }
     if (r < 0.22) return this.walkTo(rand(60, W - 60), rand(60, 95));
@@ -103,7 +109,7 @@ class Pet {
     return this.setMode('idle', rand(1.5, 4));
   }
 
-  /** Raad's deadpan goofy moments: does something silly, then acts like nothing happened. */
+  /** Deadpan goofy moments of a calm pet: does something silly, then acts like nothing happened. */
   beSilly() {
     const o = this.other;
     const canStalk = o && !['sleep', 'held', 'hide'].includes(o.mode);
@@ -119,13 +125,13 @@ class Pet {
     else if (act === 'headtilt') this.setMode('watch_cursor', 3, { flags: { tilt: true } });
     else if (act === 'flop') this.setMode('lie', rand(3, 6));
     else { this.jump(200); this.setMode('idle', 1.5); }
-    if (Math.random() < 0.25 && !World.busy) setTimeout(() => World.onSay?.('raad', pick(LINES.raad.silly)), 1800);
+    if (Math.random() < 0.25 && !World.busy) setTimeout(() => this.sayLine('silly'), 1800);
   }
 
   /** Attack trick: crouch + butt wiggle → sprint at the target (your cursor) → leap → shake it → proud sit.
-   *  Raad is a precision Dobermann about it. Spiky tries his best. flags.play = silly pounce on a "bug". */
+   *  Calm pets are precise about it, playful ones try their best. flags.play = silly pounce on a "bug". */
   attackStep(dt, W2, m) {
-    const raad = this.id === 'raad';
+    const { calm } = this;
     const a = this.atk || (this.atk = { phase: 'crouch', t: 0, tx: m.y > 0 && !this.flags.play ? m.x : clamp(this.x + this.dir * rand(120, 260), 60, W - 60) });
     a.t += dt;
     let speed = 0;
@@ -133,32 +139,32 @@ class Pet {
     if (a.phase === 'crouch') {
       this.dir = a.tx > this.x ? 1 : -1;
       W2.crouch = 1; W2.mouth = 0.15; W2.tail = 0.9; W2.headLook = 0.1;
-      if (!a.grr && raad && !this.flags.play) { a.grr = true; spawn('text', this.box.headX + this.dir * 20, this.box.headY - 6, 'grrr…'); }
+      if (!a.grr && calm && !this.flags.play) { a.grr = true; spawn('text', this.box.headX + this.dir * 20, this.box.headY - 6, 'grrr…'); }
       if (a.t > (this.flags.play ? 1.1 : 0.6)) { a.phase = 'run'; a.t = 0; }
     } else if (a.phase === 'run') {
       if (m.y > 0 && !this.flags.play) a.tx = m.x;
       const dx = a.tx - this.x;
       this.dir = dx > 0 ? 1 : -1;
-      speed = this.flags.play ? 220 : raad ? 560 : 300; W2.mouth = 0.7;
-      if (Math.abs(dx) < (this.flags.play ? 70 : 110) || a.t > 3.5) { this.jump(raad ? 430 : 250); a.phase = 'leap'; a.t = 0; }
+      speed = this.flags.play ? 220 : calm ? 560 : 300; W2.mouth = 0.7;
+      if (Math.abs(dx) < (this.flags.play ? 70 : 110) || a.t > 3.5) { this.jump(calm ? 430 : 250); a.phase = 'leap'; a.t = 0; }
     } else if (a.phase === 'leap') {
-      speed = raad ? 300 : 120; W2.mouth = 1; W2.crouch = 0;
+      speed = calm ? 300 : 120; W2.mouth = 1; W2.crouch = 0;
       if (a.t > 0.15 && this.y <= 0) {
         a.phase = 'shake'; a.t = 0; this.squash = 0.12;
-        if (!raad && !this.flags.play && Math.random() < 0.6) { a.phase = 'derp'; this.dizzyT = 1.6; spawn('star', this.box.headX, this.box.headY); }
+        if (!calm && !this.flags.play && Math.random() < 0.6) { a.phase = 'derp'; this.dizzyT = 1.6; spawn('star', this.box.headX, this.box.headY); }
         else spawn('emoji', this.x + this.dir * 30 * World.scale, GROUND() - 20, this.flags.play ? '🪲' : '💥');
       }
     } else if (a.phase === 'shake') {
       W2.mouth = 1; W2.crouch = 0.4;
-      if (Math.floor(a.t * 3.3) !== a.n) { a.n = Math.floor(a.t * 3.3); spawn('text', this.box.headX + rand(-12, 12), this.box.headY - 8, raad ? pick(['GRRR', 'RRR!', 'GRR']) : pick(['rawr', 'grr?'])); }
+      if (Math.floor(a.t * 3.3) !== a.n) { a.n = Math.floor(a.t * 3.3); spawn('text', this.box.headX + rand(-12, 12), this.box.headY - 8, calm ? pick(['GRRR', 'RRR!', 'GRR']) : pick(['rawr', 'grr?'])); }
       if (a.t > 1.2) {
         const play = this.flags.play;
         this.setMode('sit', 3.5, { flags: { proud: true } });
-        if (!play || Math.random() < 0.3) World.onSay?.(this.id, play ? (raad ? pick(['The bug has been dealt with.', 'It was a leaf. I knew that.']) : 'GOT IT! (it was nothing)') : raad ? pick(['Threat neutralized. 🫡', 'Perimeter secure, boss.', 'Nobody touches the boss.']) : pick(['I GOT HIM!! …who was it?', 'Spiky, attack dog 😤 (please clap)']), 'react');
+        if (!play || Math.random() < 0.3) this.sayLine(play ? 'pounce' : 'attackWin', 'react');
       }
-    } else if (a.phase === 'derp') { // Spiky tripped over his own paws
+    } else if (a.phase === 'derp') { // tripped over its own paws
       W2.lie = 1; W2.mouth = 0.5; this.happyEyes = true;
-      if (a.t > 1.8) { this.setMode('wag', 2); World.onSay?.('spiky', pick(['I meant to do that 🫠', 'he got away… there was no he', 'attack mode: loading…']), 'react'); }
+      if (a.t > 1.8) { this.setMode('wag', 2); this.sayLine('attackFail', 'react'); }
     }
     return speed;
   }
@@ -181,8 +187,8 @@ class Pet {
     const hovered = this.hit(m.x, m.y);
     this.happyEyes = false; this.sleepHead = 0; this.blush = false; this.dizzy = this.dizzyT > 0;
     if (this.dizzyT > 0) this.dizzyT -= dt;
-    // Raad sometimes just... leaves his tongue out. Cute. He won't admit it.
-    if (this.id === 'raad') {
+    // calm pets sometimes just... leave their tongue out
+    if (this.calm) {
       this.tongueT = (this.tongueT || 0) - dt;
       if (this.tongueT < -6 && this.mode !== 'sleep' && Math.random() < dt * 0.06) this.tongueT = rand(3, 8);
     }
@@ -198,26 +204,26 @@ class Pet {
           if (then === 'sleep') this.setMode('sleep', rand(25, 60));
           else if (then === 'playbow') { this.dir = this.other.x > this.x ? 1 : -1; this.setMode('playbow', 2.5); }
           else if (then === 'fetch-drop') this.dropBall();
-          else if (then === 'come') { this.dir = m.x > this.x ? 1 : -1; this.setMode('sit', 999, { flags: { tilt: this.id === 'spiky' } }); World.onCome?.(this); }
+          else if (then === 'come') { this.dir = m.x > this.x ? 1 : -1; this.setMode('sit', 999, { flags: { tilt: !this.calm } }); World.onCome?.(this); }
           else this.setMode(then, rand(2, 5));
           moveSpeed = 0;
         }
         break;
       }
-      case 'sit': W2.sit = 1; if (this.id === 'raad') W2.ear = 0.8; if (this.flags.tilt) W2.headTilt = 0.4; if (this.flags.proud) { W2.headLook = -0.35; W2.ear = 1; } break;
+      case 'sit': W2.sit = 1; if (this.calm) W2.ear = 0.8; if (this.flags.tilt) W2.headTilt = 0.4; if (this.flags.proud) { W2.headLook = -0.35; W2.ear = 1; } break;
       case 'attack': moveSpeed = this.attackStep(dt, W2, m); tailSpeed = this.atk?.phase === 'crouch' ? 24 : 9; break;
       case 'sprint': { // full gallop across the screen, clearing an invisible hurdle halfway
         const dx = this.targetX - this.x;
-        this.dir = dx > 0 ? 1 : -1; moveSpeed = this.id === 'raad' ? 470 : 340; W2.ear = 0; W2.mouth = 0.45; W2.tail = 0.6;
-        if (!this.once.hurdle && Math.abs(dx) < W * 0.25 && !this.flags.freeze) { this.once.hurdle = true; this.jump(380); spawn('text', this.x, GROUND() - 80 * World.scale, this.id === 'raad' ? 'HUP!' : 'wheee'); }
+        this.dir = dx > 0 ? 1 : -1; moveSpeed = this.calm ? 470 : 340; W2.ear = 0; W2.mouth = 0.45; W2.tail = 0.6;
+        if (!this.once.hurdle && Math.abs(dx) < W * 0.25 && !this.flags.freeze) { this.once.hurdle = true; this.jump(380); spawn('text', this.x, GROUND() - 80 * World.scale, this.calm ? 'HUP!' : 'wheee'); }
         if (Math.abs(dx) < 20) {
           moveSpeed = 0;
-          if (this.flags.freeze) { this.squash = 0.12; this.setMode('sit', 4, { flags: { proud: true } }); if (Math.random() < 0.4) World.onSay?.(this.id, this.id === 'raad' ? pick(['I meant to do that.', 'Perimeter: checked.', '...you saw nothing.']) : 'why did we run??'); }
+          if (this.flags.freeze) { this.squash = 0.12; this.setMode('sit', 4, { flags: { proud: true } }); if (Math.random() < 0.4) this.sayLine('silly'); }
           else this.setMode('sit', 3, { flags: { proud: true } });
         }
         break;
       }
-      case 'stalk': { // low crawl toward the other dog, butt wiggle, POUNCE
+      case 'stalk': { // low crawl toward the other pet, butt wiggle, POUNCE
         const o = this.other;
         if (!o || ['sleep', 'held', 'hide'].includes(o.mode)) { this.setMode('idle', 1); break; }
         const dx = o.x - this.x;
@@ -228,7 +234,7 @@ class Pet {
           this.setMode('walk', 30, { targetX: o.x + this.dir * 90, speed: 300, then: 'playbow' });
           o.jump(300); spawn('text', o.box.headX, o.box.headY - 10, '!!');
           setTimeout(() => { if (!['sleep', 'held'].includes(o.mode)) o.setMode('zoomies', 2.5); }, 300);
-          if (Math.random() < 0.5) World.onSay?.(o.id, o.id === 'spiky' ? pick(['AAAH! 😱', 'RAAD NO— ok again again!', 'I wasn\'t scared. I was SURPRISED.']) : 'Bold move, puppy.');
+          if (Math.random() < 0.5) o.sayLine('startled');
         }
         break;
       }
@@ -252,7 +258,7 @@ class Pet {
       case 'beg': W2.beg = 1; W2.mouth = 0.3; W2.tail = 0.7; tailSpeed = 14; this.dir = m.x > this.x ? 1 : -1; break;
       case 'bark':
         W2.mouth = Math.sin(this.modeT * 14) > 0 ? 1 : 0.1; W2.ear = 1; W2.headLook = -0.2;
-        if (Math.floor(this.modeT * 2.3) !== this._barkN) { this._barkN = Math.floor(this.modeT * 2.3); spawn('text', this.box.headX + this.dir * 24, this.box.headY, this.id === 'raad' ? 'WOOF!' : 'Arf!'); }
+        if (Math.floor(this.modeT * 2.3) !== this._barkN) { this._barkN = Math.floor(this.modeT * 2.3); spawn('text', this.box.headX + this.dir * 24, this.box.headY, this.look.sound[this.calm ? 0 : 1]); }
         break;
       case 'howl': W2.sit = 1; W2.headLook = -1.1; W2.mouth = 0.6; W2.eyes = 1;
         if (Math.random() < dt * 3) spawn('note', this.box.headX, this.box.headY - 10); break;
@@ -265,7 +271,7 @@ class Pet {
         break;
       case 'zoomies': {
         if (this.targetX == null || Math.abs(this.targetX - this.x) < 20) this.targetX = this.x < W / 2 ? rand(W * 0.7, W - 60) : rand(60, W * 0.3);
-        this.dir = this.targetX > this.x ? 1 : -1; moveSpeed = 330; W2.mouth = 0.6; W2.ear = 0; this.happyEyes = this.id === 'spiky';
+        this.dir = this.targetX > this.x ? 1 : -1; moveSpeed = 330; W2.mouth = 0.6; W2.ear = 0; this.happyEyes = !this.calm;
         if (Math.random() < dt * 0.6) this.jump(240);
         s.energy = Math.max(0, s.energy - dt * 3);
         break;
@@ -289,21 +295,21 @@ class Pet {
         if (Math.random() < dt * 6) spawn('crumb', this.box.headX + this.dir * 18, this.box.headY + 18);
         break;
       case 'held': {
-        W2.mouth = this.id === 'spiky' ? 0.6 : 0.1; W2.tail = this.id === 'spiky' ? 0.8 : 0.05; W2.tailDown = this.id === 'raad' ? 0.6 : 0;
-        this.stride = 0.6; this.phase += dt * 16; this.happyEyes = this.id === 'spiky';
+        W2.mouth = this.calm ? 0.1 : 0.6; W2.tail = this.calm ? 0.05 : 0.8; W2.tailDown = this.calm ? 0.6 : 0;
+        this.stride = 0.6; this.phase += dt * 16; this.happyEyes = !this.calm;
         break;
       }
       case 'fetch': {
         const b = World.ball;
         if (!b || b.owner && b.owner !== this) { this.setMode('idle', 1); break; }
         const dx = b.x - this.x;
-        this.dir = dx > 0 ? 1 : -1; moveSpeed = this.id === 'raad' ? 330 : 270; W2.mouth = 0.5; W2.ear = 0;
+        this.dir = dx > 0 ? 1 : -1; moveSpeed = this.calm ? 330 : 270; W2.mouth = 0.5; W2.ear = 0;
         if (Math.abs(dx) < 26 && b.y > GROUND() - 40) {
           b.owner = this; this.hasBall = true;
           const o = this.other; // the loser of the race reacts
           if (o && o.mode === 'fetch') {
-            o.setMode(o.id === 'spiky' ? 'playbow' : 'sit', 2.5, { flags: { proud: true } });
-            if (Math.random() < 0.5) World.onSay?.(o.id, o.id === 'spiky' ? pick(['NO FAIR, you have longer legs!!', 'next one is MINE 😤']) : pick(['I let you have that one.', 'Good catch, puppy.']));
+            o.setMode(o.calm ? 'sit' : 'playbow', 2.5, { flags: { proud: true } });
+            if (Math.random() < 0.5) o.sayLine('lostRace');
           }
           const back = m.x > 0 ? m.x : W / 2;
           this.walkTo(back + (Math.random() < 0.5 ? -40 : 40), 200, 'fetch-drop');
@@ -320,8 +326,8 @@ class Pet {
     // hover reactions
     if (hovered && ['idle', 'sit', 'watch_cursor', 'lie'].includes(this.mode)) {
       W2.tail = Math.max(W2.tail, 0.8); tailSpeed = 16; this.dir = m.x > this.x ? 1 : -1;
-      if (this.id === 'spiky') { this.happyEyes = true; W2.mouth = 0.5; } else W2.ear = 1;
-      W2.headTilt = this.id === 'spiky' ? 0.15 : 0;
+      if (this.calm) W2.ear = 1; else { this.happyEyes = true; W2.mouth = 0.5; }
+      W2.headTilt = this.calm ? 0 : 0.15;
     }
 
     // look at cursor with eyes
@@ -371,8 +377,7 @@ class Pet {
     const now = Date.now();
     if (now - (this.lastLandSay || 0) > 30000) { // one landing line per 30 s, not one per drop
       this.lastLandSay = now;
-      if (this.id === 'raad') World.onSay?.('raad', pick(['Undignified.', 'I landed that. Obviously.', 'Never again, boss.', '...we will not speak of this.']), 'react');
-      else World.onSay?.('spiky', pick(['AGAIN! AGAIN! 🤩', 'Wheee! Tani! تاني!', 'I can fly!! (I cannot fly)']), 'react');
+      this.sayLine('landed', 'react');
     }
     this.setMode(this.dizzyT > 0 ? 'lie' : 'idle', 2);
   }
@@ -398,13 +403,13 @@ class Pet {
     const st = {
       ...p, t: this.t, phase: this.phase, stride: this.stride, jump: this.y, squash: this.squash, spin: this.spin,
       tailSpeed: this.tailSpeed, blink: this.blink, happyEyes: this.happyEyes, sleepHead: this.sleepHead, lookX: this.lookX,
-      lookY: this.lookY, dizzy: this.dizzy, blush: this.blush || this.rubbing > 0, ball: this.hasBall, serious: this.id === 'raad' && this.mode === 'bark',
-      tongue: this.id === 'spiky' ? (this.stride > 0.5 || this.happyEyes) : this.tongueT > 0 || this.mode === 'play_dead' || (this.happyEyes && this.mode !== 'held'),
+      lookY: this.lookY, dizzy: this.dizzy, blush: this.blush || this.rubbing > 0, ball: this.hasBall, serious: this.calm && this.mode === 'bark',
+      tongue: !this.calm ? !this.look.short && (this.stride > 0.5 || this.happyEyes) : this.tongueT > 0 || this.mode === 'play_dead' || (this.happyEyes && this.mode !== 'held'),
       hat: this.mode === 'sleep' && acc.nightcap ? 'nightcap' : acc.hat, cape: acc.cape, glasses: acc.glasses, crown: acc.crown,
       chubby: acc.chubby, item: acc.item,
       gallop: this.mode === 'held' ? 0 : clamp((this.speedNow - 200) / 180, 0, 1),
     };
-    this.box = drawDog(ctx, this.id, this.x, GROUND(), this.dir, this.baseSize * World.scale, st);
+    this.box = drawPet(ctx, this.look, this.x, GROUND(), this.dir, this.baseSize * World.scale, st);
     if (this.mode === 'held') this.box.height = 80 * World.scale;
   }
 }
@@ -448,7 +453,7 @@ function confetti(x, y, n = 60) { for (let i = 0; i < n; i++) spawn('confetti', 
 // ---------- ball ----------
 function throwBall(x, y, vx, vy) {
   World.ball = { x, y, vx, vy, owner: null, held: false, idle: 0 };
-  // both dogs race for it (Raad is faster; Spiky wants it more)
+  // everyone races for it
   for (const p of Object.values(World.pets)) if (!['held', 'sleep', 'hide'].includes(p.mode)) p.setMode('fetch', 30);
 }
 
@@ -466,7 +471,7 @@ function updateBall(dt) {
   // (no endless self-fetching loop). Throw it again to play again.
   if (b.done) { if (b.idle > 3) World.ball = null; return; }
   if (b.idle > 25 && !anyFetch) { World.ball = null; return; }
-  // ball landed but nobody is on it (e.g. Spiky got interrupted): one retry, not a loop
+  // ball landed but nobody is on it (e.g. the pet got interrupted): one retry, not a loop
   if (b.idle > 1.5 && !anyFetch && !b.retried) { b.retried = true; for (const p of Object.values(World.pets)) if (!['sleep', 'held', 'hide'].includes(p.mode)) p.setMode('fetch', 30); }
 }
 
@@ -478,16 +483,16 @@ function drawBall() {
 }
 
 // ---------- treats ----------
-function dropTreat(dog) {
-  const p = World.pets[dog];
-  World.treats.push({ x: p.x + p.dir * 30, y: -20, vy: 0, dog });
+function dropTreat(id) {
+  const p = World.pets[id];
+  World.treats.push({ x: p.x + p.dir * 30, y: -20, vy: 0, id });
   p.setMode('sit', 5); p.want.headLook = -1;
 }
 
 function updateTreats(dt) {
   for (const tr of World.treats) {
     tr.vy += 900 * dt; tr.y += tr.vy * dt;
-    const p = World.pets[tr.dog];
+    const p = World.pets[tr.id];
     if (tr.y > GROUND() - 60 && !tr.done) {
       tr.done = true;
       if (p.stats.hunger < 5 && p.stats.treats > 0) { p.setMode('sniff', 1.5); World.onFull?.(p); continue; } // full: sniffs, passes
@@ -501,7 +506,7 @@ function updateTreats(dt) {
   }
   World.treats = World.treats.filter(t => !t.done);
   ctx.font = '22px "Segoe UI Emoji"'; ctx.textAlign = 'center';
-  for (const tr of World.treats) ctx.fillText('🦴', tr.x, tr.y);
+  for (const tr of World.treats) ctx.fillText(World.pets[tr.id].look.treat, tr.x, tr.y);
 }
 
 // ---------- loop ----------
@@ -509,10 +514,10 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   ctx.clearRect(0, 0, W, H);
-  if (!World.paused) {
+  if (!World.paused && World.pets.one) {
     const pets = Object.values(World.pets);
     for (const p of pets) p.update(dt);
-    // back dog first: whoever is sleeping/lying is behind
+    // back pet first: whoever is sleeping/lying is behind
     pets.sort((a, b) => (b.mode === 'sleep') - (a.mode === 'sleep')).forEach(p => p.draw());
     updateBall(dt); drawBall();
     updateTreats(dt);
@@ -524,9 +529,14 @@ function frame(now) {
 
 window.World = World; window.Pet = Pet; window.spawn = spawn; window.confetti = confetti;
 window.throwBall = throwBall; window.dropTreat = dropTreat; window.GROUND = GROUND; window.pick = pick; window.rand = rand;
-window.startPets = (state) => {
-  World.pets.raad = new Pet('raad', W * 0.38);
-  World.pets.spiky = new Pet('spiky', W * 0.58);
-  for (const d of ['raad', 'spiky']) if (state?.pets?.[d]) Object.assign(World.pets[d].stats, state.pets[d]);
-  requestAnimationFrame(frame);
+window.startLoop = () => requestAnimationFrame(frame);
+/** Puts the person's pets on screen, or updates the ones already there. */
+window.setPack = (pack, stats) => {
+  for (const id of PetConfig.IDS) {
+    const cfg = pack.find(p => p.id === id);
+    if (!cfg) { if (World.ball?.owner?.id === id) World.ball = null; World.treats = World.treats.filter(t => t.id !== id); delete World.pets[id]; continue; }
+    if (World.pets[id]) { World.pets[id].setConfig(cfg); continue; }
+    World.pets[id] = new Pet(cfg, W * (id === 'one' ? 0.42 : 0.6));
+    if (stats?.[id]) Object.assign(World.pets[id].stats, stats[id]);
+  }
 };

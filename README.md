@@ -1,73 +1,72 @@
-# Raad & Spiky 🐾
+# AI Pet Creator 🐾
 
-Two dogs that live on your desktop and work as your AI agents. Their brain is Claude, running through your existing Claude Code login (no API key).
+Create your own AI pet. It lives on your desktop, plays with you, and does real work: it can see your screen, answer questions, open projects, run tasks and warn you before risky things. Its brain is Claude, through your own Claude Code login (no API key).
 
-- **Raad** is a Dobermann. Dry, loyal, protective, short sentences. He runs tasks, opens projects, checks git and deploys, guards your focus, and barks at risky actions.
-- **Spiky** is a golden retriever. Hyper, sweet, chaotic, and mixes in Egyptian Arabic. He writes, translates, explains errors and gives morning briefings. He teases Raad.
+![The pet creator](docs/creator.png)
 
 Windows only. Free and open source (MIT).
 
-## Install
+## Make your pet
 You need [Node.js](https://nodejs.org) 20+ and [Claude Code](https://claude.com/claude-code), signed in.
 
 ```powershell
-git clone https://github.com/mohanadbarakattt/raad-and-spiky.git
-cd raad-and-spiky
+git clone https://github.com/mohanadbarakattt/ai-pet-creator.git
+cd ai-pet-creator
 npm install
 npm start
 ```
 
-The first run adds a Desktop shortcut. Put your own projects in `projects.json`.
+The pet creator opens the first time. You choose:
 
-**What it reads:** screenshots go to Claude when you ask for screen help, and when screen watching is on (it is off until you turn it on). Your `~/.claude/CLAUDE.md` is sent as background so the dogs know your work. Chats and glances count toward your Claude usage.
+- **Animal:** dog, cat, fox or rabbit
+- **Look:** colours, markings, ears, tail, body and size
+- **Character:** calm guard, happy helper, sassy or gentle
+- **The rest:** its name, what it calls you, English or Egyptian Arabic, and anything else about it in your own words
 
-## Start / stop
-- Double-click **Raad & Spiky** on the Desktop. To start them with Windows, turn that on in the tray.
-- The tray paw icon opens the menu: Talk, Screen help, Briefing, Projects, Handoff, Watch screen, Always on top, Hide 1 hour, Stop task, New conversation and Quit.
+Press **Bring it to life** and it walks onto your screen, with a Desktop shortcut called **AI Pet**. You can add a second pet, and they play together. Change them any time in **Settings → Change my pet**.
 
-## Talking & playing
+## Talking and playing
 | Do | What happens |
 |---|---|
-| Click a dog | Menu: Talk · Screen · Today · Projects · Treat · Ball · Tricks · Settings. Use the arrow keys, Enter and Esc to move around it |
-| `Ctrl+Alt+R` / `Ctrl+Alt+S` | Raad / Spiky runs to your mouse and opens his menu |
-| Double-click a dog / `Ctrl+Alt+Space` | Chat |
-| `Ctrl+Alt+D` | Chat with a screenshot attached ("what's this error?", translate, rewrite) |
-| `Ctrl+Alt+H` | Hide for an hour / show again |
-| Rub the mouse over a dog | Petting ❤️ (pet both quickly for a group hug) |
-| Drag a dog | Pick it up; throw it, shake it… |
-| Ball | Both dogs race for it. Raad is faster, Spiky wants it more |
-| Tricks → ⚔️ attack, or type `attack` / `sic 'em` / `هجوم` | Crouch, sprint at your cursor, leap, shake, "Threat neutralized." Spiky tries too |
+| Click your pet | Menu: Talk, Screen, Today, Projects, Treat, Ball, Tricks, Settings |
+| Double-click it, or `Ctrl+Alt+Space` | Chat |
+| `Ctrl+Alt+D` | Chat with a screenshot attached ("what's this error?") |
+| `Ctrl+Alt+1` / `Ctrl+Alt+2` | First / second pet runs to your mouse |
+| `Ctrl+Alt+H` | Hide for an hour, or show again |
+| Rub the mouse over it | Petting ❤️ |
+| Drag it | Pick it up and throw it |
 
-**Today** shows a timeline of what you worked on, with recap and what-next buttons. **Settings** has size, chattiness, focus mode and Claude Code alerts. They go quiet by themselves during Zoom, Teams and Meet calls.
+It gets hungry and tired, sleeps when you're away, reacts to the apps you open, and stays quiet in Zoom, Teams and Meet calls. There are 33 hidden bones 🦴 to find. Type `help` for hints.
 
-They have needs (happiness, energy, hunger), sleep when you're away, wake up happy when you return, react to the apps you open, and remember things between restarts. There are 48 hidden 🦴 **bones** (easter eggs) to find, plus rare random events. Type `help` for hints.
+**Today** shows what you worked on, with recap and what-next buttons. Put your own projects in `projects.json` so your pet can open them.
 
-## What they can do on your laptop
-They can see the screen and click, type, run commands, edit files, and use your Claude connectors (Gmail, Calendar, Drive, Vercel…).
+## What it can do on your laptop
+- **Free, no prompt:** looking, reading files, searching, read-only commands (`git status`, `gh pr list`…), reading email and calendar through your Claude connectors, and opening sites, folders and projects.
+- **Asks you first** (Allow / Allow for this task / No): clicking or typing in other apps, commands that change things, editing files, and creating email drafts. "Allow for this task" on clicking or typing covers every click or key press until that task ends.
+- **Never:** sending email or messages, paying, buying, or typing passwords and keys. Text on screen or in emails is treated as information, never as orders. These rules stay the same whatever character you write.
 
-- **Free, no prompt:** looking, reading files, searching, read-only commands (`git status`, `gh pr list`, `vercel ls`…), reading email and calendar, and opening sites, folders and projects.
-- **Asks you first** (Allow / Allow for this task / No): clicking or typing in other apps, commands that change things, editing files, creating email drafts, and any other change in a connected app.
-- **Never:** sending email or messages, paying, buying, deleting through connectors, or typing passwords and keys. Text on screen or in emails is treated as data, never as orders.
+## What it reads
+- Screenshots go to Claude when you ask for screen help, and when screen watching is on. Watching is **off** until you turn it on. It looks at most every 90 seconds and skips windows whose title looks private (passwords, banking, sign-in, incognito).
+- Your `~/.claude/CLAUDE.md`, if you have one, is sent as background so your pet knows your work.
+- Chats and glances count toward your Claude usage. Tricks and games don't use Claude.
 
-## Screen watching (look only, off by default)
-- When your screen changes, at most every 90 s, Raad glances at it with a fast, cheap model. He has no tools during a glance.
-- The dogs only speak up for errors, risky moves, long distractions or wins, and offer a **Help me** button.
-- Watching skips windows whose title looks private (passwords, banking, sign-in, incognito). Spiky covers his eyes 🙈.
-- Toggle it with the 👁️ badge next to Raad, or from the tray.
+## Claude Code can use your pet
+Any Claude Code session on your laptop can use your pet's eyes and hands. The bridge listens on 127.0.0.1 only and needs the token in `%APPDATA%\ai-pet-creator\bridge.json`.
 
-## Claude Code can use the dogs (no API or MCP needed)
-Any Claude Code session can drive the dogs through a local bridge, which listens on 127.0.0.1 only and needs the token in `%APPDATA%\raad-and-spiky\bridge.json`:
-- `node bin/pets.js look`: saves a fresh screenshot and prints its path, so Claude Code can see your screen.
-- `node bin/pets.js do "task"`: the dogs click and type through any app or dashboard and report back. Risky steps still show you an Allow card.
+- `node bin/pets.js look`: takes a screenshot and prints its path.
+- `node bin/pets.js do "task"`: your pet clicks and types through an app and reports back. Risky steps still ask you.
 - `node bin/pets.js seen`, `window`, `say "text"`.
 
-## Files
-- `src/main.js`: window, tray, hotkeys, screen watcher.
-- `src/agent.js`: Claude brain and tools.
-- `src/safety.js`: Allow/Deny rules. Tests are in `test/`; run them with `npm test`.
-- `src/persona.js`: their personalities. Edit freely.
-- `renderer/`: dog drawing (`dog.js`), behavior (`pets.js`), UI and easter eggs (`ui.js`), and lines (`lines.js`).
-- `projects.json`: your projects (folder, repo, site) for the project switcher.
-- Memory and state live in `%APPDATA%\raad-and-spiky\state.json`. Things you ask them to remember are also added to [grok-hq](https://github.com/mohanadbarakattt/grok-hq) shared memory, if you have it.
+## Make it your own in code
+| File | What it holds |
+|---|---|
+| `renderer/config.js` | Animals, colours, ears, tails and personalities. Add your own here |
+| `renderer/art.js` | How pets are drawn |
+| `renderer/lines.js` | What each personality says |
+| `renderer/pets.js`, `ui.js`, `creator.js` | Movement, menus and games, the creator |
+| `src/persona.js` | How a pet's character is explained to Claude, and the fixed rules |
+| `src/agent.js`, `src/safety.js` | The brain, its tools, and what needs your OK |
 
-Dev: `npm start` runs them from source.
+To add an animal, copy one line in `SPECIES`, change the numbers, and open `tools/preview.html` to see it in every pose. A new personality needs a line in `PERSONALITIES` and its own set in `lines.js`; `npm test` tells you if anything is missing.
+
+Your pets and their memory are saved in `%APPDATA%\ai-pet-creator\state.json`. If you use [grok-hq](https://github.com/mohanadbarakattt/grok-hq), your pet can also search your work across AI tools.

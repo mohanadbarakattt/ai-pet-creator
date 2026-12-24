@@ -1,10 +1,18 @@
 // Everything you click and read: bubbles, chat, menus, permission cards, bones, reactions, easter eggs.
-/* global World, LINES, REACTIONS, spawn, confetti, throwBall, dropTreat, GROUND, pick, rand, startPets */
+/* global World, REACTIONS, PetConfig, line, spawn, confetti, throwBall, dropTreat, GROUND, pick, rand, clamp, setPack, startLoop, openCreator */
 const $ = (sel, el = document) => el.querySelector(sel);
 const layer = $('#ui');
-const NAMES = { raad: 'Raad', spiky: 'Spiky' };
 let state = null;
 let settings = {};
+// ---------- who is on screen ----------
+const allPets = () => Object.values(World.pets);
+const nameOf = id => World.pets[id]?.cfg.name || '';
+const guard = () => allPets().find(p => p.cfg.personality === 'calm') || World.pets.one;  // warns, reports problems
+const helper = () => allPets().find(p => p.cfg.personality !== 'calm') || World.pets.one; // greets, reminds, celebrates
+/** Say a line of this kind in the pet's own voice. */
+const sayLine = (p, kind, opts = {}, extra = {}) => p && say(p.id, line(p.cfg, kind, { other: p.other?.cfg.name, ...extra }), opts);
+/** The first pet reacts, and the other one (if there is one) adds its own line a moment later. */
+const sayBoth = (first, kind, opts = { kind: 'react' }) => { sayLine(first, kind, opts); if (first?.other) setTimeout(() => sayLine(first.other, kind, opts), 1500); };
 const cooldown = {};
 const can = (key, ms) => { const now = Date.now(); if (cooldown[key] && now - cooldown[key] < ms) return false; cooldown[key] = now; return true; };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,17 +37,17 @@ function md(text) {
 }
 
 // ---------- speech bubbles ----------
-const bubbles = { raad: null, spiky: null };
-const queues = { raad: [], spiky: [] };
+const bubbles = { one: null, two: null };
+const queues = { one: [], two: [] };
 const statusEls = {};
 
 // Three kinds of speech:
 //  'ai'      real answers / alerts from the brain: queued, never dropped.
-//  'react'   a reply to something you just did (treat, pet, throw): shown only if that dog is free, never queued.
+//  'react'   a reply to something you just did (treat, pet, throw): shown only if that petId is free, never queued.
 //  'chatter' things they say on their own: rate-limited, deduped, muted in focus/silent mode and meetings.
 // Small talk never waits in a queue, so it can't pile up and loop for minutes.
 const recentLines = [];
-const lastChatter = { raad: 0, spiky: 0 };
+const lastChatter = { one: 0, two: 0 };
 let userCmdAt = 0;           // you just typed a command / clicked a menu item: its replies count as direct
 let inMeeting = false;       // Zoom / Teams / Meet in front: stay quiet
 const userAsked = () => { userCmdAt = Date.now(); };
@@ -47,37 +55,38 @@ function chatterGap() {
   if (settings.focus || settings.chatty === 'silent') return Infinity;
   return settings.chatty === 'quiet' ? 3 * 60000 : 25000;
 }
-function say(dog, text, opts = {}) {
-  if (!text || !queues[dog]) return;
+function say(petId, text, opts = {}) {
+  if (!text || !World.pets[petId]) return;
   const kind = opts.kind || 'chatter';
   const now = Date.now();
   if (kind !== 'ai') {
     const direct = now - userCmdAt < 5000;
     if (!direct) {
-      if (kind === 'chatter' && (inMeeting || now - lastChatter[dog] < chatterGap())) return;
-      if (recentLines.some(r => r.dog === dog && r.text === text && now - r.at < 10 * 60000)) return;
+      if (kind === 'chatter' && (inMeeting || now - lastChatter[petId] < chatterGap())) return;
+      if (recentLines.some(r => r.petId === petId && r.text === text && now - r.at < 10 * 60000)) return;
     }
-    if (queues[dog].length) return;
-    const cur = bubbles[dog];
+    if (queues[petId].length) return;
+    const cur = bubbles[petId];
     if (cur) {
       if (!direct || cur._kind === 'ai') return;   // don't talk over a real answer
-      queues[dog].push({ text, ...opts, kind });     // replace the small talk that's showing
+      queues[petId].push({ text, ...opts, kind });     // replace the small talk that's showing
       cur._close();
       return;
     }
-    lastChatter[dog] = now;
-    recentLines.push({ dog, text, at: now }); if (recentLines.length > 30) recentLines.shift();
-  } else if (queues[dog].length > 6) queues[dog].shift(); // a flood of answers: drop the oldest waiting one
-  queues[dog].push({ text, ...opts, kind });
-  if (!bubbles[dog]) nextBubble(dog);
+    lastChatter[petId] = now;
+    recentLines.push({ petId, text, at: now }); if (recentLines.length > 30) recentLines.shift();
+  } else if (queues[petId].length > 6) queues[petId].shift(); // a flood of answers: drop the oldest waiting one
+  queues[petId].push({ text, ...opts, kind });
+  if (!bubbles[petId]) nextBubble(petId);
 }
 
-function nextBubble(dog) {
-  const item = queues[dog].shift();
-  if (!item) { bubbles[dog] = null; return; }
+function nextBubble(petId) {
+  const item = queues[petId].shift();
+  if (!item) { bubbles[petId] = null; return; }
+  if (!World.pets[petId]) { queues[petId].length = 0; bubbles[petId] = null; return; }
   const el = document.createElement('div');
-  el.className = `bubble ui ${dog}`;
-  el.innerHTML = `<div class="who">${NAMES[dog]}</div><div class="txt" dir="auto">${esc(item.text)}</div>`;
+  el.className = `bubble ui ${petId}`;
+  el.innerHTML = `<div class="who">${esc(nameOf(petId))}</div><div class="txt" dir="auto">${esc(item.text)}</div>`;
   if (item.details) {
     const more = document.createElement('div');
     more.className = 'details';
@@ -97,7 +106,7 @@ function nextBubble(dog) {
   if (item.offer) {
     const b = document.createElement('button');
     b.className = 'offer'; b.textContent = item.offerLabel || 'Help me';
-    b.onclick = () => { close(); if (item.offer === '__briefing__') window.pets.action('briefing'); else window.pets.chat(item.offer, dog, !!item.offerScreen); };
+    b.onclick = () => { close(); if (item.offer === '__briefing__') window.pets.action('briefing'); else window.pets.chat(item.offer, petId, !!item.offerScreen); };
     el.append(b);
   }
   const x = document.createElement('button');
@@ -105,7 +114,7 @@ function nextBubble(dog) {
   x.onclick = () => close();
   el.append(x);
   layer.append(el);
-  bubbles[dog] = el;
+  bubbles[petId] = el;
   const sticky = item.details || item.offer || item.sticky;
   const small = item.kind !== 'ai';
   if (small) el.classList.add('small');
@@ -121,40 +130,40 @@ function nextBubble(dog) {
     clearTimeout(timer);
     if (!el.isConnected) return;
     el.classList.add('bye');
-    setTimeout(() => { el.remove(); if (bubbles[dog] === el) nextBubble(dog); }, 180);
+    setTimeout(() => { el.remove(); if (bubbles[petId] === el) nextBubble(petId); }, 180);
   }
-  const pet = World.pets[dog];
+  const pet = World.pets[petId];
   if (pet && pet.mode !== 'sleep' && pet.mode !== 'held' && !item.quiet) pet.pose.mouth = 1;
 }
-World.onSay = (dog, text, kind) => say(dog, text, { kind: kind || 'chatter' });
+World.onSay = (petId, text, kind) => say(petId, text, { kind: kind || 'chatter' });
 
-function setStatus(dog, text) {
-  let el = statusEls[dog];
-  if (!text) { el?.remove(); delete statusEls[dog]; return; }
-  if (!el) { el = statusEls[dog] = document.createElement('div'); el.className = `status ui ${dog}`; layer.append(el); }
+function setStatus(petId, text) {
+  let el = statusEls[petId];
+  if (!text) { el?.remove(); delete statusEls[petId]; return; }
+  if (!el) { el = statusEls[petId] = document.createElement('div'); el.className = `status ui ${petId}`; layer.append(el); }
   el.innerHTML = `<span class="dots"><i></i><i></i><i></i></span> ${esc(text)}`;
 }
 
 // keep bubbles / status / chat glued above heads
 World.afterFrame = () => {
   const placed = [];
-  // the dog further left stacks first; the other one moves up if their bubbles would overlap
-  const order = ['raad', 'spiky'].filter(d => World.pets[d]).sort((a, b) => World.pets[a].x - World.pets[b].x);
-  for (const dog of order) {
-    const p = World.pets[dog];
+  // the pet further left stacks first; the other one moves up if their bubbles would overlap
+  const order = ['one', 'two'].filter(d => World.pets[d]).sort((a, b) => World.pets[a].x - World.pets[b].x);
+  for (const petId of order) {
+    const p = World.pets[petId];
     const hx = p.box.headX;
     let top = p.box.headY - 14;
-    const els = [statusEls[dog], bubbles[dog], permEls[dog]].filter(Boolean);
+    const els = [statusEls[petId], bubbles[petId], permEls[petId]].filter(Boolean);
     for (let tries = 0; tries < 2; tries++) {
       let t = top;
       const rects = els.map(el => { const r = place(el, hx, t); t = r.top - 6; return r; });
       const hit = rects.find(r => placed.some(q => r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top));
       if (!hit || tries) { placed.push(...rects); break; }
-      top = Math.min(...placed.map(q => q.top)) - 8; // go above the other dog's stack
+      top = Math.min(...placed.map(q => q.top)) - 8; // go above the other pet's stack
     }
   }
-  if (chat.el && chat.dog) { const p = World.pets[chat.dog]; place(chat.el, p.box.headX, p.box.headY - 20 - (bubbles[chat.dog]?.offsetHeight || 0) - 8, true); }
-  if (eye.el) { const r = World.pets.raad; eye.el.style.transform = `translate(${r.x - r.dir * 36 - 8}px, ${GROUND() - r.y - 18}px)`; }
+  if (chat.el && chat.petId) { const p = World.pets[chat.petId]; place(chat.el, p.box.headX, p.box.headY - 20 - (bubbles[chat.petId]?.offsetHeight || 0) - 8, true); }
+  if (eye.el) { const r = guard(); eye.el.style.transform = `translate(${r.x - r.dir * 36 - 8}px, ${GROUND() - r.y - 18}px)`; }
 };
 
 function place(el, x, bottomY, wide) {
@@ -166,55 +175,57 @@ function place(el, x, bottomY, wide) {
 }
 
 // ---------- permission cards ----------
-// One card per dog on screen; extra requests wait their turn (before, a second request replaced the
+// One card per petId on screen; extra requests wait their turn (before, a second request replaced the
 // first card and the first one could never be answered, stalling the task for 5 minutes).
 const permEls = {};
-const permWaiting = { raad: [], spiky: [] };
+const permWaiting = { one: [], two: [] };
 function askPerm(req) {
-  if (permEls[req.dog]) { permWaiting[req.dog].push(req); return; }
+  if (permEls[req.petId]) { permWaiting[req.petId].push(req); return; }
   showPerm(req);
 }
-function showPerm({ id, dog, summary, reason, risk }) {
+function showPerm({ id, petId, summary, reason, risk }) {
   const el = document.createElement('div');
-  el.className = `perm ui ${dog} risk-${risk}`;
-  el.innerHTML = `<div class="who">${NAMES[dog]} ${risk === 'high' ? '⚠️' : '🐾'}</div>
-    <div class="txt">${dog === 'raad' ? 'Boss, permission to' : 'Can I'} <b dir="auto">${esc(summary)}</b>?</div>
+  el.className = `perm ui ${petId} risk-${risk}`;
+  el.innerHTML = `<div class="who">${esc(nameOf(petId))} ${risk === 'high' ? '⚠️' : '🐾'}</div>
+    <div class="txt">Can I <b dir="auto">${esc(summary)}</b>?</div>
     <div class="why">${esc(reason)}</div>
     <div class="row"><button data-a="once" class="yes">Allow</button><button data-a="task">Allow for this task</button><button data-a="deny" class="no">No</button></div>`;
   el.addEventListener('click', e => {
     const a = e.target.dataset.a;
     if (!a) return;
     window.pets.answer(id, a);
-    if (a === 'deny') { userAsked(); say(dog, dog === 'raad' ? 'Understood. Standing down.' : 'Okay okay, I won\'t! 🙈', { quiet: true, kind: 'react' }); }
+    if (a === 'deny') { userAsked(); sayLine(World.pets[petId], 'deny', { quiet: true, kind: 'react' }); }
   });
   el.dataset.id = id;
-  permEls[dog] = el;
+  permEls[petId] = el;
   layer.append(el);
-  World.pets[dog].setMode('beg', 999);
+  World.pets[petId].setMode('beg', 999);
 }
 function closePerm(id) {
-  for (const dog of Object.keys(permWaiting)) permWaiting[dog] = permWaiting[dog].filter(r => r.id != id);
-  for (const dog of Object.keys(permEls)) {
-    if (permEls[dog]?.dataset.id == id) {
-      permEls[dog].remove(); delete permEls[dog];
-      const next = permWaiting[dog].shift();
-      if (next) showPerm(next); else World.pets[dog].setMode('sit', 2);
+  for (const petId of Object.keys(permWaiting)) permWaiting[petId] = permWaiting[petId].filter(r => r.id != id);
+  for (const petId of Object.keys(permEls)) {
+    if (permEls[petId]?.dataset.id == id) {
+      permEls[petId].remove(); delete permEls[petId];
+      const next = permWaiting[petId].shift();
+      if (next) showPerm(next); else World.pets[petId].setMode('sit', 2);
     }
   }
 }
 
 // ---------- chat ----------
-const chat = { el: null, dog: null, withScreen: false };
-function openChat(dog = 'spiky', withScreen = false) {
+const chat = { el: null, petId: null, withScreen: false };
+function openChat(petId = 'one', withScreen = false) {
+  if (!World.pets[petId]) petId = 'one';
+  if (!World.pets[petId]) return;
   closeMenu();
   if (chat.el) chat.el.remove();
-  chat.dog = dog; chat.withScreen = withScreen;
+  chat.petId = petId; chat.withScreen = withScreen;
   const el = document.createElement('div');
-  el.className = `chat ui ${dog}`;
+  el.className = `chat ui ${petId}`;
   el.innerHTML = `
-    <div class="chat-head"><b>${dog === 'raad' ? '🛡️ Raad' : '🎾 Spiky'}</b>
-      <span class="hint">${dog === 'raad' ? 'Tasks, projects, deploys, files' : 'Writing, translating, errors, briefing'}</span>
-      <span style="flex:1"></span><button class="more" title="Shortcuts">⋯</button><button class="swap" title="Talk to the other one">⇄</button><button class="x">×</button></div>
+    <div class="chat-head"><b>${esc(nameOf(petId))}</b>
+      <span class="hint">Tasks, files, writing, errors</span>
+      <span style="flex:1"></span><button class="more" title="Shortcuts">⋯</button>${World.pets[petId].other ? '<button class="swap" title="Talk to the other one">⇄</button>' : ''}<button class="x">×</button></div>
     <div class="chips">
       <button data-q="briefing">☀️ Briefing</button>
       <button data-q="screen">🖥️ What's on my screen?</button>
@@ -225,7 +236,7 @@ function openChat(dog = 'spiky', withScreen = false) {
     </div>
     <div class="inrow">
       <button class="cam ${withScreen ? 'on' : ''}" title="Include a screenshot of your screen">📷</button>
-      <textarea rows="1" dir="auto" placeholder="${dog === 'raad' ? 'Orders, boss?' : 'Talk to me, ya basha!'}"></textarea>
+      <textarea rows="1" dir="auto" placeholder="Ask ${esc(nameOf(petId))} anything"></textarea>
       <button class="send" title="Send (Enter)">➤</button>
     </div>
     <div class="kbd">Enter to send · Shift+Enter new line · 📷 adds your screen · Esc closes</div>
@@ -239,7 +250,7 @@ function openChat(dog = 'spiky', withScreen = false) {
   cam.onclick = () => { chat.withScreen = !chat.withScreen; cam.classList.toggle('on', chat.withScreen); ta.focus(); };
   $('.x', el).onclick = closeChat;
   $('.more', el).onclick = () => el.classList.toggle('show-chips');
-  $('.swap', el).onclick = () => openChat(dog === 'raad' ? 'spiky' : 'raad', chat.withScreen);
+  if ($('.swap', el)) $('.swap', el).onclick = () => openChat(World.pets[petId].other.id, chat.withScreen);
   $('.stop', el).onclick = () => window.pets.action('stop');
   $('.send', el).onclick = send;
   ta.addEventListener('keydown', e => {
@@ -251,62 +262,62 @@ function openChat(dog = 'spiky', withScreen = false) {
     const q = e.target.dataset.q;
     if (!q) return;
     if (q === 'briefing') { closeChat(); window.pets.action('briefing'); }
-    if (q === 'screen') { closeChat(); window.pets.chat('What\'s on my screen? Help me with whatever I\'m doing — explain errors, suggest next step. Keep it short.', 'spiky', true); }
+    if (q === 'screen') { closeChat(); window.pets.chat('What\'s on my screen? Help me with whatever I\'m doing — explain errors, suggest next step. Keep it short.', petId, true); }
     if (q === 'memory') openMemory();
-    if (q === 'projects') openProjects(dog);
+    if (q === 'projects') openProjects(petId);
     if (q === 'handoff') { closeChat(); window.pets.action('handoff'); }
     if (q === 'today') openToday();
   });
   window.pets.focus();
   setTimeout(() => ta.focus(), 30);
-  const p = World.pets[dog];
-  if (p.mode === 'sleep') { p.setMode('sit', 3); say(dog, LINES[dog].wake[0]); }
+  const p = World.pets[petId];
+  if (p.mode === 'sleep') { p.setMode('sit', 3); sayLine(p, 'wake'); }
   else p.setMode('sit', 999);
   function send() {
     const text = ta.value.trim();
     if (!text) return;
     ta.value = '';
-    if (localCommand(text, dog)) { closeChat(); return; }
-    window.pets.chat(text, dog, chat.withScreen);
+    if (localCommand(text, petId)) { closeChat(); return; }
+    window.pets.chat(text, petId, chat.withScreen);
     closeChat();
   }
 }
 function closeChat() {
   if (!chat.el) return;
   chat.el.remove(); chat.el = null;
-  const p = World.pets[chat.dog];
+  const p = World.pets[chat.petId];
   if (p && p.mode === 'sit' && p.modeDur === 999) p.setMode('sit', 2);
-  chat.dog = null;
+  chat.petId = null;
   window.pets.blur();
 }
 
-// ---------- dog action menu ----------
+// ---------- pet action menu ----------
 let menuEl = null;
-function openMenu(dog, x, y) {
+function openMenu(petId, x, y) {
   closeMenu();
   const items = [
-    ['💬', 'Talk', () => openChat(dog)],
-    ['🖥️', 'Screen', () => openChat('spiky', true)],
+    ['💬', 'Talk', () => openChat(petId)],
+    ['🖥️', 'Screen', () => openChat(petId, true)],
     ['🗓️', 'Today', () => openToday()],
-    ['📁', 'Projects', () => openProjects(dog)],
-    ['🦴', 'Treat', () => giveTreat(dog)],
-    ['🎾', 'Ball', () => { throwBall(x, y - 30, rand(-500, 500), -rand(350, 600)); say(dog === 'raad' && can('raadball', 60000) ? 'raad' : 'spiky', pick(LINES[dog === 'raad' ? 'raad' : 'spiky'].ball), { kind: 'react' }); }],
-    ['🐕', 'Tricks', () => openTricks(dog, x, y)],
+    ['📁', 'Projects', () => openProjects(petId)],
+    [World.pets[petId].look.treat, 'Treat', () => giveTreat(petId)],
+    ['🎾', 'Ball', () => { throwBall(x, y - 30, rand(-500, 500), -rand(350, 600)); sayLine(World.pets[petId], 'ball', { kind: 'react' }); }],
+    ['✨', 'Tricks', () => openTricks(petId, x, y)],
     ['⚙️', 'Settings', () => openSettings()],
   ];
   menuEl = document.createElement('div');
-  menuEl.className = `menu ui ${dog}`;
-  menuEl.innerHTML = `<div class="menu-title"><span>${NAMES[dog]}${settings.focus ? ' <em class="tag">focus</em>' : ''}</span>${statsLine(dog)}</div>` + items.map((it, i) => `<button data-i="${i}" title="${it[1]}"><span>${it[0]}</span>${it[1]}</button>`).join('') + '<div class="keyhint">arrows · Enter · Esc</div>';
+  menuEl.className = `menu ui ${petId}`;
+  menuEl.innerHTML = `<div class="menu-title"><span>${esc(nameOf(petId))}${settings.focus ? ' <em class="tag">focus</em>' : ''}</span>${statsLine(petId)}</div>` + items.map((it, i) => `<button data-i="${i}" title="${it[1]}"><span>${it[0]}</span>${it[1]}</button>`).join('') + '<div class="keyhint">arrows · Enter · Esc</div>';
   menuEl.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const it = items[b.dataset.i]; closeMenu(); userAsked(); it[2](); });
   layer.append(menuEl);
   keyNav(menuEl);
-  // sit above anything this dog is already saying, not on top of it
-  const stackTop = Math.min(y, ...[bubbles[dog], statusEls[dog], permEls[dog]].filter(Boolean).map(el => el.getBoundingClientRect().top + 14));
+  // sit above anything this pet is already saying, not on top of it
+  const stackTop = Math.min(y, ...[bubbles[petId], statusEls[petId], permEls[petId]].filter(Boolean).map(el => el.getBoundingClientRect().top + 14));
   const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
   menuEl.style.transform = `translate(${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px, ${Math.max(8, stackTop - h - 20)}px)`;
 }
-function statsLine(dog) {
-  const s = World.pets[dog].stats;
+function statsLine(petId) {
+  const s = World.pets[petId].stats;
   const bar = (v, c, label) => `<i title="${label} ${Math.round(v)}%"><b style="width:${Math.max(6, Math.min(100, v))}%;background:${c}"></b></i>`;
   return `<span class="stats">${bar(s.happiness, '#f15bb5', 'Happy')}${bar(s.energy, '#00bbf9', 'Energy')}${bar(100 - s.hunger, '#f9a03f', 'Full')}</span>`;
 }
@@ -340,30 +351,29 @@ function keyNav(el, { focusFirst = true } = {}) {
   if (focusFirst) setTimeout(() => btns()[0]?.focus({ preventScroll: true }), 30);
 }
 
-function openTricks(dog, x, y) {
+function openTricks(petId, x, y) {
   const tricks = ['attack', 'sit', 'bark', 'spin', 'jump', 'dance', 'beg', 'play_dead', 'zoomies', 'sprint', 'stalk', 'howl', 'highfive', 'sneeze', 'sleep'];
   const icon = { attack: '⚔️ ', sprint: '💨 ', stalk: '🐾 ', sneeze: '🤧 ' };
   menuEl = document.createElement('div');
-  menuEl.className = `menu ui ${dog}`;
+  menuEl.className = `menu ui ${petId}`;
   menuEl.innerHTML = `<div class="menu-title">Tricks</div>` + tricks.map(t => `<button data-t="${t}">${icon[t] || ''}${t.replace('_', ' ')}</button>`).join('');
-  menuEl.addEventListener('click', e => { const t = e.target.closest('button')?.dataset.t; if (!t) return; closeMenu(); userAsked(); doTrick(dog, t); });
+  menuEl.addEventListener('click', e => { const t = e.target.closest('button')?.dataset.t; if (!t) return; closeMenu(); userAsked(); doTrick(petId, t); });
   layer.append(menuEl);
   keyNav(menuEl);
   const w = menuEl.offsetWidth, h = menuEl.offsetHeight;
   menuEl.style.transform = `translate(${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px, ${Math.max(8, y - h - 20)}px)`;
 }
 
-function doTrick(dog, t) {
-  const p = World.pets[dog];
-  if (dog === 'raad' && ['play_dead', 'dance', 'zoomies'].includes(t) && Math.random() < 0.35) {
-    say('raad', pick(['No.', 'I have a reputation.', '...not in front of Spiky.']));
-    return setTimeout(() => { p.trick(t); say('raad', 'Fine. Once.'); }, 1800);
+function doTrick(petId, t) {
+  const p = World.pets[petId];
+  if (p.calm && ['play_dead', 'dance', 'zoomies'].includes(t) && Math.random() < 0.3) {
+    sayLine(p, 'refuse');
+    return setTimeout(() => p.trick(t), 1500);
   }
-  if (t === 'attack' && dog === 'raad' && can('attack-say', 20000)) say('raad', pick(['On it.', 'Target acquired.', 'Say less.']), { kind: 'react' });
-  if (t === 'attack' && dog === 'spiky' && can('attack-say-s', 20000)) say('spiky', pick(['ATTACK MODE!! 😤', 'I am very scary 🐺', 'rawr (scary version)']), { kind: 'react' });
+  if (t === 'attack' && can('attack-say-' + petId, 20000)) sayLine(p, 'attack', { kind: 'react' });
   p.trick(t);
-  if (t === 'highfive') { setTimeout(() => { spawn('star', p.box.headX, p.box.headY); say(dog, dog === 'raad' ? 'Respect.' : 'HIGH FIVE! ✋'); }, 700); }
-  if (t === 'play_dead') say(dog, dog === 'raad' ? '*dramatically falls*' : 'Bang! I\'m ded 💀… is there a treat for this?');
+  if (t === 'highfive') setTimeout(() => { spawn('star', p.box.headX, p.box.headY); sayLine(p, 'highfive'); }, 700);
+  if (t === 'play_dead') sayLine(p, 'dead');
 }
 
 // ---------- projects / memory / bones panels ----------
@@ -379,22 +389,22 @@ function panel(title, html, cls = '') {
   return el;
 }
 
-function openProjects(dog) {
+function openProjects(petId) {
   closeChat();
   const el = panel('📁 Projects', `<div class="grid">${(state.projects || []).map(n => `<button data-p="${esc(n)}">${esc(n)}</button>`).join('')}</div>
-    <p class="muted">Opens the folder in VS Code, the live site, and Raad reports git status. Edit the list from the tray menu.</p>`);
-  el.addEventListener('click', e => { const n = e.target.dataset.p; if (n) { el.remove(); window.pets.blur(); window.pets.chat('open ' + n, 'raad'); } });
+    <p class="muted">Opens the folder in VS Code, the live site, and reports its git status. Edit the list from the tray menu.</p>`);
+  el.addEventListener('click', e => { const n = e.target.dataset.p; if (n) { el.remove(); window.pets.blur(); window.pets.chat('open ' + n, guard().id); } });
 }
 
 function openMemory() {
   closeChat();
-  const el = panel('🧠 Shared AI memory (grok-hq)', `<div class="inrow"><input dir="auto" placeholder="Search past work from Claude, Codex, Cursor, Grok…"><button class="send">Search</button></div><pre class="results muted">Type and press Enter.</pre>
-    <p class="muted">Want the dogs to dig deeper? Ask Raad: “what did we decide about Polar?”</p>`, 'wide');
+  const el = panel('🧠 Search past AI work (grok-hq)', `<div class="inrow"><input dir="auto" placeholder="Search past work from Claude, Codex, Cursor, Grok…"><button class="send">Search</button></div><pre class="results muted">Type and press Enter.</pre>
+    <p class="muted">Needs grok-hq, a free tool that searches your work across AI apps. You can also just ask in chat.</p>`, 'wide');
   const inp = $('input', el), out = $('.results', el);
   const go = async () => {
     if (!inp.value.trim()) return;
-    out.textContent = 'Spiky is sniffing… 🐽';
-    World.pets.spiky.setMode('sniff', 4);
+    out.textContent = 'Searching…';
+    World.pets.one.setMode('sniff', 4);
     out.textContent = await window.pets.grokSearch(inp.value.trim());
   };
   $('.send', el).onclick = go;
@@ -402,7 +412,7 @@ function openMemory() {
   setTimeout(() => inp.focus(), 30);
 }
 
-// ---------- Today: what the dogs saw you do (from screen glances), plus briefing / recap ----------
+// ---------- Today: what your pet saw you do (from screen glances), plus briefing / recap ----------
 async function openToday() {
   closeChat();
   const all = await window.pets.getActivity();
@@ -411,7 +421,7 @@ async function openToday() {
   const t = ms => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const list = items.length
     ? `<ol class="timeline">${items.slice(0, 80).map(a => `<li><time>${t(a.at)}</time><span dir="auto">${esc(a.seen)}</span></li>`).join('')}</ol>`
-    : `<p class="muted">Nothing yet today. The dogs note what you're doing each time they glance at your screen${settings.watch ? '' : ' (watching is off: turn it on in ⚙️ Settings)'}.</p>`;
+    : `<p class="muted">Nothing yet today. Your pet notes what you're doing each time it glances at your screen${settings.watch ? '' : ' (watching is off: turn it on in ⚙️ Settings)'}.</p>`;
   const el = panel('🗓️ Today', `<div class="actions">
       <button data-a="brief">☀️ Briefing</button><button data-a="recap">📝 Recap my day</button><button data-a="next">🎯 What next?</button></div>
     ${list}`);
@@ -420,8 +430,8 @@ async function openToday() {
     if (!a) return;
     el.remove(); window.pets.blur();
     if (a === 'brief') window.pets.action('briefing');
-    if (a === 'recap') window.pets.chat(`Recap my day so far from this timeline of what you saw me doing (times are local). Group by project, say what got done and what looks unfinished. Bubble: one line. Details after ---.\n\n${items.slice().reverse().map(x => `${t(x.at)} ${x.seen}`).join('\n')}`, 'spiky');
-    if (a === 'next') window.pets.chat('Based on what I worked on today, my projects, and anything pending (git status of my project folders, grok-hq inbox), what are the 3 most useful things to do next? Be brief.', 'raad');
+    if (a === 'recap') window.pets.chat(`Recap my day so far from this timeline of what you saw me doing (times are local). Group by project, say what got done and what looks unfinished. Bubble: one line. Details after ---.\n\n${items.slice().reverse().map(x => `${t(x.at)} ${x.seen}`).join('\n')}`, helper().id);
+    if (a === 'next') window.pets.chat('Based on what I worked on today, my projects, and anything pending (git status of my project folders, grok-hq inbox), what are the 3 most useful things to do next? Be brief.', guard().id);
   });
 }
 
@@ -433,17 +443,18 @@ function openSettings() {
   const el = panel('⚙️ Settings', `
     <div class="field"><b>Size</b>${seg('size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']])}</div>
     <div class="field"><b>Chattiness</b>${seg('chatty', [['silent', 'Silent'], ['quiet', 'Quiet'], ['normal', 'Normal']])}</div>
-    ${tog('focus', 'Focus mode', 'No small talk. They only speak for errors, risks and answers.')}
+    ${tog('focus', 'Focus mode', 'No small talk. Only errors, risks and answers.')}
     ${tog('watch', 'Watch my screen', 'Look only. Skips private windows.')}
     ${tog('ccAlerts', 'Claude Code alerts', 'Tell me when a session finishes or asks me something.')}
     ${tog('onTop', 'Always on top', 'Stay above other windows.')}
-    <div class="actions"><button data-a="bones">🦴 Bones</button><button data-a="memory">🧠 Memory</button><button data-a="new">🧹 New chat</button><button data-a="hide">🙈 Hide 1 h</button></div>`);
+    <div class="actions"><button data-a="create">🎨 Change my pet</button><button data-a="bones">🦴 Bones</button><button data-a="memory">🧠 Memory</button><button data-a="new">🧹 New chat</button><button data-a="hide">🙈 Hide 1 h</button></div>`);
   el.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;
     const k = b.parentElement?.dataset.k;
     if (k) { window.pets.setSetting(k, b.dataset.v); b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); return; }
     const a = b.dataset.a;
+    if (a === 'create') { el.remove(); openCreator(); }
     if (a === 'bones') openBones();
     if (a === 'memory') openMemory();
     if (a === 'new') { el.remove(); window.pets.action('new-chat'); }
@@ -459,24 +470,14 @@ function applySettings(s) {
 }
 
 const BONES = [
-  ['first-pet', 'First pet', 'Pet one of us'], ['treat', 'Snack time', 'Give a treat'], ['fetch', 'Good throw', 'Play fetch'],
-  ['raad-ball', 'Professional thief', 'Catch Raad stealing the ball'], ['pet-100', 'Best friends', 'Pet 100 times'],
-  ['treat-10', 'Food coma', 'Give 10 treats'], ['sit-ar', 'بيفهم عربي', 'Give a command in Arabic'], ['good-boy', 'Who\'s a good boy?', 'Ask the big question'],
-  ['walkies', 'Walkies!', 'Say the magic word'], ['squirrel', 'SQUIRREL!', '…'], ['cat', 'Intruder alert', 'Mention a certain animal'],
-  ['bath', 'Bath time', 'Say the forbidden word'], ['vet', 'The V-word', 'Another forbidden word'], ['kenobi', 'General Kenobi', 'Greet them like a Jedi'],
-  ['sudo', 'Nice try', 'Try to give Raad root orders'], ['rm-rf', 'Guard dog', 'Type something dangerous'], ['konami', 'Super dogs', '↑↑↓↓←→←→BA'],
-  ['shake', 'Dizzy', 'Shake a dog while holding it'], ['click-spam', 'Boss. Stop.', 'Click Raad too many times'], ['night-owl', 'Night owl', 'Visit after midnight'],
-  ['bedtime', 'Bedtime', 'Still working at 2 AM'], ['friday', 'TGIF', 'Visit on a Friday'], ['santa', 'Ho ho woof', 'December!'],
-  ['42', 'The answer', 'Ask about life, the universe…'], ['love', 'Love', 'Tell them how you feel'], ['pumpkit', 'Famous', 'Visit our shop'],
-  ['hack', 'Hacker dog', 'Say 1337 or hack'], ['coffee', 'Barista', 'Ask for coffee'], ['dnd', 'Do not disturb', 'Pet a sleeping dog'],
-  ['harmony', 'Harmony', 'Make both bark'], ['whoami', 'The boss', 'Ask who you are'], ['other-ai', 'Jealous', 'Open another AI'],
-  ['victory', 'Victory dance', 'Successful deploy'], ['bones', 'Collector', 'Open this panel'],
-  // season 2
-  ['attack', 'Sic \'em', 'Teach Raad his favourite trick'], ['mailman', 'Arch-nemesis', 'Mention a certain uniformed visitor'], ['diary', 'Dear diary', 'Peek at Raad\'s private thoughts'],
-  ['birthday', 'Happy birthday', 'Tell them it\'s your special day'], ['goodnight', 'Tucked in', 'Wish them good night'], ['moonwalk', 'Smooth criminal', 'Ask Spiky to dance like MJ'],
-  ['cheese', 'Family photo', 'Say cheese'], ['wish', 'Make a wish', 'Be here at 11:11'], ['ramadan', 'فانوس', 'Ramadan or Eid greetings'],
-  ['group-hug', 'Group hug', 'Pet both of them, quickly'], ['butterfly', 'Butterfly', 'Wait for a rare visitor'], ['sock', 'The sock incident', 'Catch Raad with contraband'],
-  ['summon', 'Here, boy!', 'Call a dog over with a hotkey'], ['rain', 'Rainy day', 'Talk about the weather'],
+  ['first-pet', 'First pet', 'Pet your pet'], ['treat', 'Snack time', 'Give a treat'], ['treat-10', 'Food coma', 'Give 10 treats'], ['fetch', 'Good throw', 'Play fetch'],
+  ['pet-100', 'Best friends', 'Pet 100 times'], ['dnd', 'Do not disturb', 'Pet a sleeping pet'], ['shake', 'Dizzy', 'Shake it while holding it'], ['click-spam', 'Too many clicks', 'Click a lot, quickly'],
+  ['good', 'Who\'s good?', 'Ask the big question'], ['walkies', 'Walkies!', 'Say the magic word'], ['squirrel', 'SQUIRREL!', '…'], ['bath', 'Bath time', 'Say the forbidden word'],
+  ['vet', 'The V-word', 'Another forbidden word'], ['rm-rf', 'Guard duty', 'Type something dangerous'], ['konami', 'Super pet', '↑↑↓↓←→←→BA'], ['42', 'The answer', 'Ask about life, the universe…'],
+  ['love', 'Love', 'Tell it how you feel'], ['hack', 'Hacker', 'Say 1337 or hack'], ['coffee', 'Barista', 'Ask for coffee'], ['birthday', 'Happy birthday', 'Tell it it\'s your special day'],
+  ['goodnight', 'Tucked in', 'Wish it good night'], ['moonwalk', 'Smooth criminal', 'Ask for a famous dance'], ['cheese', 'Family photo', 'Say cheese'], ['rain', 'Rainy day', 'Talk about the weather'],
+  ['attack', 'Sic \'em', 'Teach it a brave trick'], ['summon', 'Come here!', 'Call it with a hotkey'], ['sit-ar', 'بيفهم عربي', 'Give a command in Arabic'], ['night-owl', 'Night owl', 'Visit after midnight'],
+  ['wish', 'Make a wish', 'Be here at 11:11'], ['butterfly', 'Butterfly', 'Wait for a rare visitor'], ['victory', 'Victory dance', 'Successful deploy'], ['makeover', 'Makeover', 'Change your pet in the creator'], ['bones', 'Collector', 'Open this panel'],
 ];
 function findBone(id) {
   if (!state || state.bones.some(b => b.id === id)) return;
@@ -491,10 +492,9 @@ function openBones() {
   closeChat();
   const found = new Set(state.bones.map(b => b.id));
   const days = Math.max(1, Math.round((Date.now() - new Date(state.firstMet)) / 86400000));
-  const tot = d => World.pets[d].stats;
   panel(`🦴 Bones collected: ${found.size}/${BONES.length}`, `<div class="bones">${BONES.map(([id, name, hint]) =>
     `<div class="bone ${found.has(id) ? 'got' : ''}"><span>${found.has(id) ? '🦴' : '❔'}</span><b>${found.has(id) ? esc(name) : '???'}</b><small>${esc(hint)}</small></div>`).join('')}</div>
-    <p class="muted">Together for ${days} day${days > 1 ? 's' : ''} · Treats: Raad ${tot('raad').treats}, Spiky ${tot('spiky').treats} · Pets: Raad ${tot('raad').pets}, Spiky ${tot('spiky').pets}</p>`, 'wide');
+    <p class="muted">Together for ${days} day${days > 1 ? 's' : ''} · ${allPets().map(p => `${esc(p.cfg.name)}: ${p.stats.treats} treats, ${p.stats.pets} pets`).join(' · ')}</p>`, 'wide');
 }
 
 function toast(html) {
@@ -508,60 +508,38 @@ function toast(html) {
 }
 
 // ---------- treats / petting ----------
-function giveTreat(dog) {
-  dropTreat(dog);
-}
+function giveTreat(id) { dropTreat(id); }
 World.onTreat = p => {
-  // one thank-you per dog per minute; extra treats just get crumbs and hearts
-  if (can('treat-say-' + p.id, 60000)) say(p.id, pick(LINES[p.id].treat), { kind: 'react' });
+  // one thank-you a minute; extra treats just get crumbs and hearts
+  if (can('treat-say-' + p.id, 60000)) sayLine(p, 'treat', { kind: 'react' });
   else spawn('heart', p.box.headX, p.box.headY);
   findBone('treat');
-  const total = World.pets.raad.stats.treats + World.pets.spiky.stats.treats;
-  if (total >= 10 && can('foodcoma-' + p.id, 10 * 60000) && Math.random() < 0.3) {
-    findBone('treat-10');
-    World.accessories[p.id].chubby = true;
-    setTimeout(() => say(p.id, p.id === 'raad' ? 'I need to lie down.' : 'Food coma… worth it 🤤'), 2500);
-    setTimeout(() => { World.accessories[p.id].chubby = false; }, 20000);
-  }
+  if (allPets().reduce((n, q) => n + q.stats.treats, 0) >= 10) findBone('treat-10');
   saveStats();
 };
-World.onFull = p => {
-  if (can('full-' + p.id, 5 * 60000)) say(p.id, p.id === 'raad' ? 'Full. Save it for later, boss.' : 'I\'m sooo full… maybe later? 🥹', { kind: 'react' });
-};
+World.onFull = p => { if (can('full-' + p.id, 5 * 60000)) sayLine(p, 'full', { kind: 'react' }); };
 World.onFetch = p => {
   findBone('fetch');
-  // Ball chatter must never interrupt real conversation: stay quiet while chat is open,
-  // a task is running, or either dog already has something on screen / queued.
-  const quiet = chat.el || World.busy || bubbles.raad || bubbles.spiky || queues.raad.length || queues.spiky.length;
-  if (p.id === 'raad') { findBone('raad-ball'); if (!quiet && can('raadfetchsay', 5 * 60000)) { say('raad', '...I was just holding it for Spiky.'); setTimeout(() => say('spiky', 'HE WAS NOT 😤'), 1500); } }
-  else if (!quiet && can('fetchsay', 3 * 60000)) say('spiky', pick(LINES.spiky.fetch));
+  // ball chatter never interrupts a conversation or a task
+  if (!chat.el && !World.busy && !allPets().some(q => bubbles[q.id]) && can('fetchsay', 2 * 60000)) sayLine(p, 'fetch');
 };
 
-function petDog(p) {
+function petIt(p) {
   p.stats.pets++; p.stats.happiness = Math.min(100, p.stats.happiness + 3);
   spawn('heart', p.box.headX + rand(-10, 10), p.box.headY);
   findBone('first-pet');
-  if (p.mode === 'sleep') { findBone('dnd'); if (can('dnd-' + p.id, 5 * 60000)) say(p.id, p.id === 'raad' ? 'Zzz… perimeter… zzz' : 'Zzz… five more minutes… zzz', { kind: 'react' }); saveStats(); return; }
-  if (p.stats.pets >= 100) { findBone('pet-100'); World.accessories.raad.crown = World.accessories.spiky.crown = World.pets.raad.stats.pets + World.pets.spiky.stats.pets >= 200; }
-  // petting is mostly hearts and a happy face; a line at most every 45 s per dog
-  if (Date.now() - p.lastPetSay > 45000) { p.lastPetSay = Date.now(); say(p.id, pick(p.stats.pets % 10 === 0 ? LINES[p.id].petLots : LINES[p.id].pet), { kind: 'react' }); }
-  if (p.id === 'spiky' && Math.random() < 0.2) p.setMode('wag', 2);
-  // pet both dogs within 3 s → group hug
-  p.lastPetAt = Date.now();
-  const o = p.other;
-  if (o && Date.now() - (o.lastPetAt || 0) < 3000 && can('group-hug', 10 * 60000)) {
-    findBone('group-hug');
-    for (let i = 0; i < 10; i++) setTimeout(() => spawn('heart', (p.x + o.x) / 2 + rand(-40, 40), Math.min(p.box.headY, o.box.headY)), i * 90);
-    o.walkTo(p.x + (o.x > p.x ? 55 : -55), 120, 'wag');
-    say('spiky', 'GROUP HUG!! 🤗', { kind: 'react' }); setTimeout(() => say('raad', '...fine. Ten seconds.', { kind: 'react' }), 1300);
-  }
+  if (p.stats.pets >= 100) findBone('pet-100');
+  if (p.mode === 'sleep') { findBone('dnd'); if (can('dnd-' + p.id, 5 * 60000)) sayLine(p, 'asleep', { kind: 'react' }); saveStats(); return; }
+  // petting is mostly hearts and a happy face; a line at most every 45 s
+  if (Date.now() - p.lastPetSay > 45000) { p.lastPetSay = Date.now(); sayLine(p, p.stats.pets % 10 === 0 ? 'petLots' : 'pet', { kind: 'react' }); }
+  if (!p.calm && Math.random() < 0.2) p.setMode('wag', 2);
   saveStats();
 }
 
 let saveT = 0;
 function saveStats() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => window.pets.saveState({ pets: { raad: World.pets.raad.stats, spiky: World.pets.spiky.stats } }), 1500);
+  saveT = setTimeout(() => window.pets.saveState({ pets: Object.fromEntries(allPets().map(p => [p.id, p.stats])) }), 1500);
 }
 setInterval(saveStats, 60000);
 
@@ -588,25 +566,25 @@ addEventListener('mousemove', e => {
     drag.vx = dx * 60; drag.vy = dy * 60; drag.lastX = e.clientX; drag.lastY = e.clientY;
     if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 6) {
       drag.moved = true;
-      if (drag.pet) { drag.pet.setMode('held', 999); if (can('pickup-' + drag.pet.id, 30000)) say(drag.pet.id, pick(LINES[drag.pet.id].pickup), { kind: 'react' }); closeMenu(); }
+      if (drag.pet) { drag.pet.setMode('held', 999); if (can('pickup-' + drag.pet.id, 30000)) sayLine(drag.pet, 'pickup', { kind: 'react' }); closeMenu(); }
     }
     if (drag.moved && drag.pet) {
       const p = drag.pet;
       p.x = e.clientX; p.y = Math.max(0, GROUND() - e.clientY - 55); p.vy = 0;
       const sign = Math.sign(dx);
       if (sign && sign !== drag.lastSign && Math.abs(dx) > 8) { drag.flips++; drag.lastSign = sign; }
-      if (drag.flips > 10 && Date.now() - drag.t0 < 3000) { p.dizzyT = 3; findBone('shake'); spawn('star', p.box.headX, p.box.headY); spawn('star', p.box.headX + 10, p.box.headY); drag.flips = 0; if (can('dizzy-' + p.id, 30000)) say(p.id, p.id === 'raad' ? 'Boss… the room… is spinning.' : 'WHEEEE… 😵‍💫 again?', { kind: 'react' }); }
+      if (drag.flips > 10 && Date.now() - drag.t0 < 3000) { p.dizzyT = 3; findBone('shake'); spawn('star', p.box.headX, p.box.headY); spawn('star', p.box.headX + 10, p.box.headY); drag.flips = 0; if (can('dizzy-' + p.id, 30000)) sayLine(p, 'dizzy', { kind: 'react' }); }
     }
     if (drag.ball && World.ball) { World.ball.x = e.clientX; World.ball.y = e.clientY; }
     return;
   }
   setCapture(overInteractive(e.clientX, e.clientY));
-  // petting = rubbing the mouse over a dog
+  // petting = rubbing the mouse over a pet
   for (const p of Object.values(World.pets)) {
     if (p.hit(e.clientX, e.clientY)) {
       p.rub += Math.abs(m.vx);
       p.rubbing = 1;
-      if (p.rub > 260) { p.rub = 0; petDog(p); }
+      if (p.rub > 260) { p.rub = 0; petIt(p); }
     } else { p.rub = Math.max(0, p.rub - 4); p.rubbing = 0; }
   }
 });
@@ -636,13 +614,7 @@ addEventListener('mouseup', e => {
   userAsked();
   clicks.push({ id: p.id, t: Date.now() });
   while (clicks.length && Date.now() - clicks[0].t > 4000) clicks.shift();
-  if (p.id === 'raad' && clicks.filter(c => c.id === 'raad').length >= 7) { clicks.length = 0; findBone('click-spam'); say('raad', pick(LINES.raad.clickSpam)); setTimeout(() => say('spiky', 'Hehehe he\'s so grumpy 😂'), 1400); p.setMode('bark', 1.5); return; }
-  if (p.id === 'raad' && World.accessories.raad.item === '🧦') {
-    findBone('sock'); World.accessories.raad.item = null;
-    say('raad', pick(['This is not a sock. This is evidence.', 'I found it. Finders keepers is the law.', 'You saw nothing, boss.']), { kind: 'react' });
-    setTimeout(() => say('spiky', 'HE STOLE IT FROM YOUR ROOM 😂🧦', { kind: 'react' }), 1500);
-    return;
-  }
+  if (clicks.filter(c => c.id === p.id).length >= 7) { clicks.length = 0; closeMenu(); findBone('click-spam'); sayLine(p, 'clickSpam'); p.setMode('bark', 1.5); return; }
   if (menuEl && menuEl.classList.contains(p.id)) { closeMenu(); return; }
   openMenu(p.id, e.clientX, GROUND() - p.y - p.box.height);
 });
@@ -652,174 +624,95 @@ addEventListener('dblclick', e => {
   if (p) { closeMenu(); openChat(p.id); }
 });
 
-// ---------- local commands & word easter eggs ----------
-function localCommand(raw, dog) {
-  userAsked();
-  const t = raw.trim().toLowerCase().replace(/[!?.،]+$/g, '');
-  const both = fn => ['raad', 'spiky'].forEach(fn);
-  const P = World.pets;
-  const ar = {
-    'اقعد': 'sit', 'اقعدي': 'sit', 'نام': 'sleep', 'ارقص': 'dance', 'هوهو': 'bark', 'اهبش': 'bark', 'اتنطط': 'jump', 'لف': 'spin', 'كفك': 'highfive', 'هات': 'beg', 'نط': 'jump',
-  };
-  // attack: "attack", "sic 'em", "get him", هجوم, امسك
-  if (/^(attack|sic( '?em| him| it)?|get (him|it|them)|هجوم|امسك|امسكه|عضه)$/.test(t)) { findBone('attack'); doTrick(dog, 'attack'); if (dog === 'raad') setTimeout(() => { if (Math.random() < 0.5) doTrick('spiky', 'attack'); }, 900); return true; }
-  if (/^(sprint|run|go|اجري)$/.test(t)) { doTrick(dog, 'sprint'); return true; }
-  if (/^(sneeze|bless you)$/.test(t)) { P[dog].trick('sneeze'); return true; }
-  if (/^(come|here|come here|here boy|تعالى|تعالا)$/.test(t)) { summonTo(dog, World.mouse.x > 0 ? World.mouse.x : innerWidth / 2, false); return true; }
-  if (/^(the )?(mail ?man|postman|البوسطجي|الدليفري)( is here)?$/.test(t)) {
-    findBone('mailman'); say('raad', 'THE MAILMAN. He returns.', { kind: 'react' });
-    runAcross('📮'); setTimeout(() => P.raad.setMode('attack', 12), 300);
-    setTimeout(() => say('spiky', 'he brought a package though… 📦🥺', { kind: 'react' }), 2600); return true;
-  }
-  if (/^(raad'?s diary|dear diary|diary|مذكرات رعد)$/.test(t)) {
-    findBone('diary');
-    say('raad', pick([
-      'Day 412. Spiky ate a leaf. I said nothing. I am a professional.',
-      'Day 88. The boss worked till 3 AM again. I stayed up too. Someone has to.',
-      'Day 201. Received one (1) belly rub. Did not enjoy it. Would like another.',
-      'Day 9. Chased my tail. It escaped. The hunt continues.',
-      'Day 310. Spiky called me his best friend. I pretended to be asleep. I was smiling.',
-    ]), { kind: 'react', sticky: true });
-    setTimeout(() => say('spiky', 'RAAD HAS A DIARY?! 😱📔', { kind: 'react' }), 2500); return true;
-  }
-  if (/^((today )?(it'?s|its) my (birthday|bday)|النهارده عيد ميلادي|عيد ميلادي)$/.test(t)) {
-    findBone('birthday'); confetti(innerWidth / 2, GROUND() - 120, 120);
-    both(d => P[d].trick('dance')); for (let i = 0; i < 6; i++) setTimeout(() => spawn('emoji', rand(80, innerWidth - 80), GROUND() - rand(60, 160), pick(['🎂', '🎈', '🎁', '🥳'])), i * 300);
-    say('spiky', 'HAPPY BIRTHDAY BOSS!!! 🎂🎉 كل سنة وانت طيب!!', { kind: 'react' });
-    setTimeout(() => { both(d => P[d].trick('howl')); say('raad', 'Happy birthday. I howled. That\'s the gift.', { kind: 'react' }); }, 2600); return true;
-  }
-  if (/^(good ?night|gn|تصبح على خير|تصبحوا على خير)$/.test(t)) {
-    findBone('goodnight');
-    say('spiky', 'Good night boss 🌙 sweet dreams!', { kind: 'react' }); setTimeout(() => say('raad', 'I\'ll keep watch. Sleep.', { kind: 'react' }), 1200);
-    P.spiky.walkTo(P.raad.x + (P.spiky.x > P.raad.x ? 60 : -60), 60, 'sleep');
-    setTimeout(() => P.raad.setMode('sit', 20, { flags: { proud: true } }), 400);
-    for (let i = 0; i < 8; i++) setTimeout(() => spawn('note', P.raad.box.headX, P.raad.box.headY - 10), 2000 + i * 400);
-    return true;
-  }
-  if (/^(moonwalk|billie jean|smooth criminal|hee hee)$/.test(t)) {
-    findBone('moonwalk'); P.spiky.setMode('moonwalk', 4); say('spiky', 'hee-hee! 🕺✨', { kind: 'react' });
-    setTimeout(() => say('raad', 'I can\'t unsee that.', { kind: 'react' }), 2500); return true;
-  }
-  if (/^(say cheese|cheese|photo|selfie|صورة)$/.test(t)) {
-    findBone('cheese');
+// ---------- local commands & word easter eggs (answered without AI) ----------
+const AR_TRICKS = { 'اقعد': 'sit', 'اقعدي': 'sit', 'نام': 'sleep', 'ارقص': 'dance', 'لف': 'spin', 'كفك': 'highfive', 'هات': 'beg', 'نط': 'jump', 'اتنطط': 'jump' };
+const TRICK_WORDS = { sit: 'sit', 'lie down': 'lie', down: 'lie', speak: 'bark', bark: 'bark', meow: 'bark', spin: 'spin', 'roll over': 'spin', jump: 'jump', dance: 'dance', beg: 'beg', 'play dead': 'play_dead', bang: 'play_dead', 'high five': 'highfive', paw: 'highfive', sleep: 'sleep', howl: 'howl', zoomies: 'zoomies', sniff: 'sniff', sprint: 'sprint', run: 'sprint', sneeze: 'sneeze' };
+const EGGS = [
+  [/^(attack|sic( '?em| it)?|get (it|him|them)|هجوم|امسك)$/, 'attack', p => doTrick(p.id, 'attack')],
+  [/^(come|here|come here|تعالى|تعالا)$/, 'summon', p => summonTo(p.id, World.mouse.x > 0 ? World.mouse.x : innerWidth / 2, false)],
+  [/^((today )?(it'?s|its) my (birthday|bday)|(النهارده )?عيد ميلادي)$/, 'birthday', p => { confetti(innerWidth / 2, GROUND() - 120, 120); allPets().forEach(q => q.trick('dance')); sayBoth(p, 'birthday'); }],
+  [/^(good ?night|gn|تصبح على خير)$/, 'goodnight', p => { sayBoth(p, 'night'); allPets().forEach(q => q.goNap()); }],
+  [/^(moonwalk|billie jean|smooth criminal)$/, 'moonwalk', p => p.setMode('moonwalk', 4)],
+  [/^(say cheese|cheese|photo|selfie|صورة)$/, 'cheese', p => {
     const cx = World.mouse.x > 0 ? World.mouse.x : innerWidth / 2;
-    P.raad.walkTo(cx - 45, 160, 'sit'); P.spiky.walkTo(cx + 45, 160, 'sit');
-    say('spiky', 'Cheeeese! 📸', { kind: 'react' });
-    setTimeout(() => { const f = document.createElement('div'); f.className = 'flash'; document.body.append(f); setTimeout(() => f.remove(), 450); toast('📸 Raad & Spiky, ' + new Date().toLocaleDateString()); setTimeout(() => say('raad', 'I blinked. Again.', { kind: 'react' }), 900); }, 2200);
-    return true;
-  }
-  if (/^(ramadan( kareem| mubarak)?|رمضان( كريم)?|eid( mubarak| saeed)?|عيد سعيد|عيد مبارك|كل سنة وانت طيب|kahk|كحك|فانوس)$/.test(t)) {
-    findBone('ramadan'); World.accessories.spiky.item = '🏮'; World.accessories.raad.item = '🌙';
-    say('spiky', /eid|عيد|kahk|كحك/.test(t) ? 'كل سنة وانت طيب! Where\'s my كحك?! 🍪' : 'رمضان كريم يا باشا! 🏮✨', { kind: 'react' });
-    setTimeout(() => say('raad', 'الله أكرم. I\'ll guard the كنافة.', { kind: 'react' }), 1500);
-    setTimeout(() => { World.accessories.spiky.item = null; World.accessories.raad.item = null; }, 60000); return true;
-  }
-  if (/^(rain|it'?s raining|rainy day|مطر|الدنيا بتمطر|بتمطر)$/.test(t)) {
-    findBone('rain');
+    allPets().forEach((q, i) => q.walkTo(cx + (i ? 45 : -45), 160, 'sit'));
+    setTimeout(() => { const f = document.createElement('div'); f.className = 'flash'; document.body.append(f); setTimeout(() => f.remove(), 450); sayBoth(p, 'cheese'); }, 2200);
+  }],
+  [/^(rain|it'?s raining|rainy day|مطر|بتمطر|الدنيا بتمطر)$/, 'rain', p => {
     for (let i = 0; i < 40; i++) setTimeout(() => World.particles.push({ kind: 'emoji', x: rand(0, innerWidth), y: GROUND() - rand(200, 420), vx: 0, vy: 260, life: 0.9, t: 0, text: '💧' }), i * 60);
-    P.spiky.walkTo(P.raad.x + (P.spiky.x > P.raad.x ? 40 : -40), 260, 'lie');
-    say('spiky', 'WATER FROM THE SKY?! hide me Raad 😨☔', { kind: 'react' }); setTimeout(() => say('raad', 'I got you.', { kind: 'react' }), 1500); return true;
-  }
-  if (ar[t]) { findBone('sit-ar'); P[dog].trick(ar[t]); say(dog, dog === 'raad' ? 'حاضر يا ريس.' : 'حاضر يا باشا! 🐾'); return true; }
-  const tricks = { sit: 'sit', 'lie down': 'lie', down: 'lie', speak: 'bark', bark: 'bark', spin: 'spin', 'roll over': 'spin', 'do a barrel roll': 'spin', jump: 'jump', dance: 'dance', beg: 'beg', 'play dead': 'play_dead', bang: 'play_dead', 'high five': 'highfive', 'paw': 'highfive', sleep: 'sleep', howl: 'howl', zoomies: 'zoomies', sniff: 'sniff' };
-  if (tricks[t]) {
-    if (t === 'bark' || t === 'speak') { both(d => P[d].trick('bark')); findBone('harmony'); setTimeout(() => both(d => P[d].trick('howl')), 1700); return true; }
-    doTrick(dog, tricks[t]);
-    return true;
-  }
-  if (/^(treat|snack|food|biscuit|أكل|حلويات)$/.test(t)) { giveTreat(dog); return true; }
+    sayBoth(p, 'rain'); allPets().forEach(q => q.setMode('lie', 4));
+  }],
+  [/who'?s (a )?good|مين الشاطر/, 'good', p => { sayBoth(p, 'good'); allPets().forEach(q => q.trick('wag')); }],
+  [/^walk(ies)?$|^تمشية$/, 'walkies', p => { allPets().forEach(q => q.trick('walkies')); sayBoth(p, 'walk'); }],
+  [/^squirrel!*$|^سنجاب$/, 'squirrel', p => { spawn('emoji', innerWidth - 40, GROUND() - 30, '🐿️'); if (!p.calm) p.setMode('zoomies', 5); sayBoth(p, 'squirrel'); }],
+  [/^(bath|bath time|حمام|استحمى)$/, 'bath', p => { sayBoth(p, 'bath'); hideAll(9000); }],
+  [/^(vet|the vet|بيطري)$/, 'vet', p => { allPets().forEach(q => q.trick('play_dead')); sayBoth(p, 'vet'); }],
+  [/rm\s+-rf|format c:|drop table|force push/, 'rm-rf', p => { const g = guard() || p; g.setMode('bark', 2.5); sayLine(g, 'danger'); }],
+  [/^42$|^meaning of life$/, '42', p => say(p.id, '42.')],
+  [/^i love (you|u)$|^بحبك$/, 'love', p => { for (let i = 0; i < 16; i++) setTimeout(() => spawn('heart', p.box.headX + rand(-30, 30), p.box.headY), i * 80); sayBoth(p, 'love'); }],
+  [/^(1337|hack|hacker|matrix)$/, 'hack', p => { World.accessories[p.id].glasses = true; sayLine(p, 'hack'); setTimeout(() => { World.accessories[p.id].glasses = false; }, 30000); }],
+  [/^(coffee|tea|قهوة|شاي)$/, 'coffee', p => { World.accessories[p.id].item = '☕'; sayLine(p, 'coffee'); setTimeout(() => { World.accessories[p.id].item = null; }, 15000); }],
+];
+/** True when the message was a game or trick, so it never costs a Claude request. */
+function localCommand(raw, id) {
+  userAsked();
+  const t = raw.trim().toLowerCase().replace(/[!?.،؟]+$/g, '');
+  const p = World.pets[id];
+  const egg = EGGS.find(([re]) => re.test(t));
+  // the dangerous-command joke must not swallow a real question about it
+  if (egg && !(egg[1] === 'rm-rf' && t.split(/\s+/).length > 4)) { findBone(egg[1]); egg[2](p); return true; }
+  if (AR_TRICKS[t]) { findBone('sit-ar'); p.trick(AR_TRICKS[t]); return true; }
+  if (Object.hasOwn(TRICK_WORDS, t)) { doTrick(id, TRICK_WORDS[t]); return true; }
+  if (/^(treat|snack|food|أكل)$/.test(t)) { giveTreat(id); return true; }
   if (/^(ball|fetch|كورة)$/.test(t)) { throwBall(World.mouse.x > 0 ? World.mouse.x : innerWidth / 2, 100, rand(-400, 400), -300); return true; }
-  if (/who'?s a good (boy|dog)|مين الولد الشاطر/.test(t)) { findBone('good-boy'); say('spiky', 'ME!! ME!! I\'M THE GOOD BOY!! 🙋'); setTimeout(() => say('raad', '...it\'s me. Obviously.'), 1500); setTimeout(() => both(d => P[d].trick('wag')), 300); return true; }
-  if (/^walk(ies)?$|^تمشية$/.test(t)) { findBone('walkies'); both(d => P[d].trick('walkies')); say('spiky', 'WALKIES?!?! 🏃💨'); setTimeout(() => say('raad', 'Race you.'), 900); return true; }
-  if (/squirrel|سنجاب/.test(t)) { findBone('squirrel'); P.spiky.setMode('zoomies', 6); say('spiky', 'SQUIRREL?! WHERE?! 🐿️'); spawn('emoji', innerWidth - 40, GROUND() - 30, '🐿️'); setTimeout(() => say('raad', 'There is no squirrel. There is never a squirrel.'), 2500); return true; }
-  if (/\bcats?\b|قطة|بسة/.test(t)) { findBone('cat'); P.raad.setMode('bark', 2.5); say('raad', 'INTRUDER. Where.'); runAcross('🐈'); setTimeout(() => say('spiky', 'Awww it\'s cute though 🥺'), 1800); return true; }
-  if (/\bbath\b|حمام|استحمى/.test(t)) { findBone('bath'); hideBoth(9000); say('spiky', 'B-B-BATH?! 🛁 NOPE!'); return true; }
-  if (/\bvet\b|دكتور|بيطري/.test(t)) { findBone('vet'); both(d => P[d].trick('play_dead')); say('raad', 'We are both very healthy. No need.'); return true; }
-  if (/hello there/.test(t)) { findBone('kenobi'); say('raad', 'General Kenobi.'); P.raad.trick('highfive'); return true; }
-  if (/^sudo\b/.test(t)) { findBone('sudo'); say('raad', 'Nice try. I only take orders from the boss. ...Wait.'); return true; }
-  if (/rm\s+-rf|format c:|drop table|force push/.test(t)) { findBone('rm-rf'); P.raad.setMode('bark', 2.5); say('raad', 'GRRR. Not on my watch.'); return true; }
-  if (/^42$|meaning of life/.test(t)) { findBone('42'); say('raad', '42.'); setTimeout(() => say('spiky', 'What was the question?? 🤔'), 1300); return true; }
-  if (/i love (you|u)|بحبك|بحبكم/.test(t)) { findBone('love'); for (let i = 0; i < 16; i++) setTimeout(() => spawn('heart', P[pick(['raad', 'spiky'])].box.headX + rand(-30, 30), P.spiky.box.headY), i * 80); say('spiky', 'WE LOVE YOU MORE!! 🥹❤️'); setTimeout(() => say('raad', '...same.'), 1600); return true; }
-  if (/^(1337|hack|hacker|matrix)$/.test(t)) { findBone('hack'); World.accessories.raad.glasses = true; say('raad', "I'm in."); setTimeout(() => { World.accessories.raad.glasses = false; }, 30000); return true; }
-  if (/coffee|قهوة|شاي|tea/.test(t)) { findBone('coffee'); World.accessories.raad.item = '☕'; say('raad', 'Your coffee, boss. Don\'t tell Spiky I can carry things.'); setTimeout(() => { World.accessories.raad.item = null; }, 15000); return true; }
-  if (/who am i|انا مين/.test(t)) { findBone('whoami'); say('spiky', 'You\'re THE BOSS! Founder of like 10 startups, builder, job hunter, and our human!! 🥰'); setTimeout(() => say('raad', 'And you should sleep more.'), 2500); return true; }
-  if (/^(pumpkit|pump it)$/.test(t)) { findBone('pumpkit'); say('spiky', 'Lost? PUMP IT! 🐾 That\'s our shop!!'); P.spiky.trick('dance'); return true; }
-  if (/^(bones|\/bones|achievements)$/.test(t)) { openBones(); return true; }
-  if (/^(help|\/help|commands)$/.test(t)) { say(dog, `Ask me anything, or try: attack, sit, treat, ball, walkies, اقعد, play dead, dance… Ctrl+Alt+R / Ctrl+Alt+S calls one of us over. And find the ${BONES.length} hidden bones 🦴`, { sticky: true }); return true; }
-  if (/^(hide|go away|اختفوا)$/.test(t)) { window.pets.action('hide', 60); return true; }
+  if (/^(bones|achievements)$/.test(t)) { openBones(); return true; }
+  if (/^(help|commands)$/.test(t)) { say(id, `Ask me anything, or try: sit, treat, ball, attack, dance, play dead, walkies. Ctrl+Alt+1 calls me over. There are ${BONES.length} hidden bones to find 🦴`, { sticky: true }); return true; }
+  if (/^(hide|go away)$/.test(t)) { window.pets.action('hide', 60); return true; }
   return false;
 }
 
-function runAcross(emoji) {
-  let x = -30;
-  const y = GROUND() - 14;
-  const iv = setInterval(() => {
-    x += 14;
-    World.particles.push({ kind: 'emoji', x, y, vx: 0, vy: 0, life: 0.06, t: 0, text: emoji });
-    if (x > innerWidth + 30) clearInterval(iv);
-  }, 16);
-  setTimeout(() => { World.pets.raad.setMode('zoomies', 3); }, 400);
+function hideAll(ms) {
+  for (const p of allPets()) p.setMode('walk', 30, { targetX: -200, speed: 300, then: 'hide' }); // run off-screen
+  setTimeout(() => { for (const p of allPets()) { p.x = -40; p.walkTo(rand(innerWidth * 0.5, innerWidth * 0.9), 120); } }, ms);
 }
 
-function hideBoth(ms) {
-  for (const p of Object.values(World.pets)) p.setMode('walk', 30, { targetX: -200, speed: 300, then: 'hide' }); // run off-screen
-  setTimeout(() => { for (const p of Object.values(World.pets)) { p.x = -40; p.walkTo(rand(innerWidth * 0.5, innerWidth * 0.9), 120); } say('raad', 'Is it over? ...Is the bath gone?'); }, ms);
-}
-
-// ---------- "come here" (Ctrl+Alt+R / Ctrl+Alt+S) ----------
+// ---------- "come here" (Ctrl+Alt+1 / Ctrl+Alt+2) ----------
 let comeMenu = null;
-function summonTo(dog, x, openMenuOnArrive = true) {
-  const p = World.pets[dog];
+function summonTo(id, x, openMenuOnArrive = true) {
+  const p = World.pets[id];
   if (!p) return;
   findBone('summon');
   if (p.mode === 'sleep') { p.setMode('idle', 0.3); spawn('text', p.box.headX, p.box.headY - 10, '!'); }
-  comeMenu = openMenuOnArrive ? dog : null;
+  comeMenu = openMenuOnArrive ? id : null;
   closeMenu();
   const tx = clamp(x, 50, innerWidth - 50);
   if (Math.abs(p.x - tx) < 30) { p.dir = World.mouse.x > p.x ? 1 : -1; p.setMode('sit', 999); World.onCome(p); return; }
   p.walkTo(tx + (p.x < tx ? -25 : 25), Math.abs(p.x - tx) > 400 ? 420 : 240, 'come');
-  if (can('come-say-' + dog, 60000)) say(dog, dog === 'raad' ? pick(['On my way.', 'Coming, boss.', '🫡']) : pick(['COMING!! 🏃💨', 'Yes yes yes!!', 'you called?? 🥺']), { kind: 'react' });
+  if (can('come-say-' + id, 60000)) sayLine(p, 'come', { kind: 'react' });
 }
 World.onCome = p => {
   spawn('heart', p.box.headX, p.box.headY);
   if (comeMenu === p.id) { comeMenu = null; openMenu(p.id, p.x, GROUND() - p.y - p.box.height); }
   setTimeout(() => { if (p.mode === 'sit' && p.modeDur === 999) p.setMode('sit', 3); }, 12000); // don't sit there forever
 };
-window.pets.on('summon', ({ dog, x }) => { userAsked(); summonTo(dog, x); });
+window.pets.on('summon', ({ pet, x }) => { userAsked(); summonTo(pet, x); });
 
-// ---------- rare world events (the "random encounters") ----------
+// ---------- rare visitor ----------
 let nextEvent = Date.now() + rand(15, 35) * 60000;
 function worldEvent() {
   if (Date.now() < nextEvent || World.userIdle || World.busy || settings.focus || settings.chatty === 'silent' || inMeeting || chat.el) return;
   nextEvent = Date.now() + rand(25, 60) * 60000;
-  const P = World.pets;
-  const ev = pick(['butterfly', 'butterfly', 'sock', 'standoff', 'zoomies-duo']);
-  if (ev === 'butterfly') { // a butterfly drifts by; Spiky chases, Raad pretends not to care... then pounces
-    findBone('butterfly');
-    let x = innerWidth + 20, t = 0;
-    const iv = setInterval(() => {
-      t += 0.016; x -= 3.2;
-      const y = GROUND() - 110 - Math.sin(t * 3) * 40;
-      World.particles.push({ kind: 'emoji', x, y, vx: 0, vy: 0, life: 0.05, t: 0, text: '🦋' });
-      if (P.spiky.mode !== 'held' && Math.abs(P.spiky.x - x) > 30) { P.spiky.dir = x > P.spiky.x ? 1 : -1; P.spiky.x += P.spiky.dir * 3; P.spiky.stride = 1; P.spiky.phase += 0.25; }
-      if (x < -30) clearInterval(iv);
-    }, 16);
-    setTimeout(() => P.spiky.jump(320), 1400);
-    setTimeout(() => P.raad.setMode('attack', 12, { flags: { play: true } }), 2600);
-    say('spiky', pick(['BUTTERFLY!! 🦋 come back!!', 'it\'s so pretty i must catch it 🦋']));
-  } else if (ev === 'sock') { // Raad found a sock. He is very proud.
-    World.accessories.raad.item = '🧦'; P.raad.trick('sprint');
-    say('spiky', 'Raad has a sock 👀 …click him!');
-    setTimeout(() => { if (World.accessories.raad.item === '🧦') World.accessories.raad.item = null; }, 90000);
-  } else if (ev === 'standoff') { // western standoff over the last treat
-    const mid = innerWidth / 2;
-    P.raad.walkTo(mid - 140, 80, 'sit'); P.spiky.walkTo(mid + 140, 80, 'sit');
-    spawn('emoji', mid, GROUND() - 20, '🦴');
-    setTimeout(() => { spawn('text', mid, GROUND() - 140, 'DRAW!'); const w = pick(['raad', 'spiky']); P[w].walkTo(mid, 400, 'wag'); say(w, w === 'raad' ? 'Too slow, cowboy. 🤠' : 'YEEHAW!! 🤠🦴'); }, 4500);
-  } else { // both get the zoomies at the same time
-    P.raad.setMode('zoomies', 4); P.spiky.setMode('zoomies', 4);
-    say('spiky', 'ZOOMIES O\'CLOCK!! 💨');
-  }
+  if (Math.random() < 0.4) { allPets().forEach(p => p.setMode('zoomies', 4)); return; }
+  findBone('butterfly');
+  const p = pick(allPets());
+  let x = innerWidth + 20, t = 0;
+  const iv = setInterval(() => {
+    t += 0.016; x -= 3.2;
+    World.particles.push({ kind: 'emoji', x, y: GROUND() - 110 - Math.sin(t * 3) * 40, vx: 0, vy: 0, life: 0.05, t: 0, text: '🦋' });
+    if (x < -30) clearInterval(iv);
+  }, 16);
+  setTimeout(() => p.setMode('attack', 12, { flags: { play: true } }), 2600);
+  sayLine(p, 'butterfly');
 }
 
 // Konami code
@@ -828,14 +721,13 @@ let kIdx = 0;
 addEventListener('keydown', e => {
   if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
   kIdx = e.key === KONAMI[kIdx] ? kIdx + 1 : (e.key === KONAMI[0] ? 1 : 0);
-  if (kIdx === KONAMI.length) { kIdx = 0; superDogs(); }
+  if (kIdx === KONAMI.length) { kIdx = 0; superPets(); }
 });
-function superDogs() {
+function superPets() {
   findBone('konami');
-  for (const p of Object.values(World.pets)) { World.accessories[p.id].cape = true; p.setMode('hero', 8); }
-  say('spiky', 'SUPER SPIKY TO THE RESCUE!! 🦸'); setTimeout(() => say('raad', 'Super Raad. Obviously.'), 1200);
+  for (const p of allPets()) { World.accessories[p.id].cape = true; p.setMode('hero', 8); }
   confetti(innerWidth / 2, GROUND() - 100, 80);
-  setTimeout(() => { for (const p of Object.values(World.pets)) { p.setMode('idle', 2); p.y = 150; } }, 8000);
+  setTimeout(() => { for (const p of allPets()) { p.setMode('idle', 2); p.y = 150; World.accessories[p.id].cape = false; } }, 8000);
 }
 
 // ---------- reactions to what you're doing (local, no AI) ----------
@@ -843,146 +735,139 @@ let windowSince = { key: null, t: Date.now() };
 function onWindow({ title, process }) {
   inMeeting = /zoom meeting|zoom workplace|microsoft teams|meet\.google|google meet|webex/i.test(`${title} ${process}`);
   const r = REACTIONS.find(x => x.re.test(title) || x.re.test(process));
-  const key = r?.key || process;
+  const key = r?.kind || process;
   if (key !== windowSince.key) windowSince = { key, t: Date.now() };
-  if (!r) return;
-  if (r.key === 'otherai') findBone('other-ai');
-  if (r.key === 'pumpkit') findBone('pumpkit');
-  if (r.key === 'vercel' && /ready|success|deployed/i.test(title) && can('victory', 120000)) { victory(); return; }
-  if (!can('react-' + r.key, 20 * 60 * 1000) || !can('react-any', 4 * 60 * 1000)) return;
-  if (r.key !== 'error' && Math.random() > 0.4) return;
-  say(r.dog, pick(r.lines), r.offer ? { offer: r.offer, offerLabel: 'Help me', offerScreen: true } : {});
-  if (r.trick) World.pets[r.dog].trick(r.trick);
+  if (!World.pets.one) return;
+  if (/vercel|netlify|github actions/i.test(title) && /ready|success|deployed/i.test(title) && can('victory', 120000)) { victory(); return; }
+  if (!r || !can('react-' + r.kind, 20 * 60 * 1000) || !can('react-any', 4 * 60 * 1000)) return;
+  if (r.kind !== 'error' && Math.random() > 0.4) return;
+  const p = r.kind === 'error' ? guard() : pick(allPets());
+  sayLine(p, r.kind, r.offer ? { offer: r.offer, offerLabel: 'Help me', offerScreen: true } : {});
+  if (r.trick) p.trick(r.trick);
 }
 function victory() {
   findBone('victory');
-  for (const p of Object.values(World.pets)) p.trick('dance');
+  for (const p of allPets()) p.trick('dance');
   confetti(innerWidth / 2, GROUND() - 120, 100);
-  say('spiky', 'IT\'S GREEN!! VICTORY DANCE!! 🎉🕺');
-  setTimeout(() => say('raad', 'Deployed. Good work, boss.'), 1500);
+  sayBoth(helper(), 'win');
 }
 // long distraction nudge
 setInterval(() => {
-  const mins = (Date.now() - windowSince.t) / 60000;
-  if (['youtube', 'netflix'].includes(windowSince.key) && mins > 25 && can('nudge', 30 * 60000)) say('raad', `Boss. ${Math.round(mins)} minutes of videos. The projects miss you.`);
+  const mins = Math.round((Date.now() - windowSince.t) / 60000);
+  if (windowSince.key === 'video' && mins > 25 && can('nudge', 30 * 60000)) sayLine(guard(), 'videos', {}, { n: mins });
 }, 60000);
 
-// ---------- time-based personality ----------
+// ---------- time ----------
+let activeSince = Date.now();
 function timeTick() {
-  const now = new Date(), h = now.getHours(), day = now.getDay(), mon = now.getMonth();
-  // No automatic hats (the user wants just collars). Bones still unlock.
-  World.accessories.raad.hat = World.accessories.spiky.hat = null;
-  World.accessories.raad.nightcap = World.accessories.spiky.nightcap = false;
-  if (mon === 11) findBone('santa');
+  if (!World.pets.one) return;
+  const now = new Date(), h = now.getHours();
   if (h === 11 && now.getMinutes() === 11 && can('wish', 3600000)) { // 11:11 → make a wish
     findBone('wish');
     for (let i = 0; i < 12; i++) setTimeout(() => spawn('star', rand(60, innerWidth - 60), GROUND() - rand(120, 300)), i * 150);
-    say('spiky', '11:11!! Make a wish!! ✨ (I wished for treats)');
   }
   worldEvent();
-  if (day === 5) findBone('friday');
   if (h === 0) findBone('night-owl');
-  if (h >= 2 && h < 5 && !World.userIdle && can('late', 45 * 60000)) {
-    findBone('bedtime');
-    say('raad', pick(LINES.raad.late));
-    setTimeout(() => { say('spiky', pick(LINES.spiky.late)); World.pets.spiky.setMode('sleep', 40); }, 2500);
-  }
+  if (h >= 2 && h < 5 && !World.userIdle && can('late', 45 * 60000)) sayLine(guard(), 'late');
   // stretch reminder every ~50 min of continuous activity
-  if (!World.userIdle && activeSince && Date.now() - activeSince > 50 * 60000 && can('stretch', 50 * 60000)) {
-    say('spiky', pick(['Stretch break! 🧘 And drink some water, ya basha 💧', 'You\'ve been working for ages! Quick walk? 🐾', 'Eyes off the screen for 20 seconds! I\'ll count! 1… 2… 🐶']));
-  }
+  if (!World.userIdle && activeSince && Date.now() - activeSince > 50 * 60000 && can('stretch', 50 * 60000)) sayLine(helper(), 'stretch');
   // bored chatter (rare)
-  if (!World.userIdle && !World.busy && Math.random() < 0.08 && can('bored', 12 * 60000)) {
-    const d = pick(['raad', 'spiky']);
-    const p = World.pets[d];
-    say(d, p.stats.hunger > 70 ? pick(LINES[d].hungry) : pick(LINES[d].bored));
-  }
+  if (!World.userIdle && !World.busy && Math.random() < 0.08 && can('bored', 12 * 60000)) { const p = pick(allPets()); sayLine(p, p.stats.hunger > 70 ? 'hungry' : 'bored'); }
 }
-let activeSince = Date.now();
 
 function onIdle({ idle }) {
   World.userIdle = idle;
-  if (idle) { activeSince = null; for (const p of Object.values(World.pets)) if (!['held', 'hide'].includes(p.mode)) p.goNap(); return; }
+  if (idle) { activeSince = null; for (const p of allPets()) if (!['held', 'hide'].includes(p.mode)) p.goNap(); return; }
   activeSince = Date.now();
-  for (const p of Object.values(World.pets)) if (p.mode === 'sleep') p.setMode('idle', 1);
-  if (can('welcome-back', 15 * 60000)) {
-    setTimeout(() => { World.pets.spiky.jump(320); say('spiky', pick(LINES.spiky.wake)); }, 400);
-    setTimeout(() => say('raad', pick(LINES.raad.wake)), 1800);
-  }
+  for (const p of allPets()) if (p.mode === 'sleep') p.setMode('idle', 1);
+  if (World.pets.one && can('welcome-back', 15 * 60000)) setTimeout(() => { helper().jump(320); sayLine(helper(), 'wake'); }, 400);
 }
 
 // ---------- watching indicator ----------
 const eye = { el: null };
 function setWatching({ state: st }) {
-  if (!eye.el) { eye.el = document.createElement('div'); eye.el.className = 'eye ui'; eye.el.title = 'Screen watching'; eye.el.onclick = () => window.pets.action('toggle-watch'); layer.append(eye.el); }
+  if (!World.pets.one) return;
+  if (!eye.el) { eye.el = document.createElement('div'); eye.el.className = 'eye ui'; eye.el.onclick = () => window.pets.action('toggle-watch'); layer.append(eye.el); }
   eye.el.dataset.state = st;
   eye.el.textContent = st === 'private' ? '🙈' : st === 'off' ? '😴' : '👁️';
-  eye.el.title = { on: 'Watching your screen (look only). Click to turn off.', glance: 'Glancing at your screen…', private: 'Private window — not looking', off: 'Not watching. Click to turn on.' }[st] || '';
-  if (st === 'glance') World.pets.raad.pose.ear = 1;
-  if (st === 'private' && can('private', 10 * 60000)) say('spiky', '🙈 Not looking! Private stuff!', { quiet: true });
+  eye.el.title = { on: 'Watching your screen (look only). Click to turn off.', glance: 'Glancing at your screen…', private: 'Private window, not looking', off: 'Not watching. Click to turn on.' }[st] || '';
+  if (st === 'glance') guard().pose.ear = 1;
 }
 
-// ---------- IPC from main ----------
-window.pets.on('speak', ({ dog, text, details, offer, offerLabel, offerScreen }) => {
-  say(dog === 'raad' ? 'raad' : 'spiky', text, { details, offer, offerLabel, offerScreen, kind: 'ai' });
-  if (/^(done|deployed|all green|it'?s green|success)/i.test(text)) World.pets[dog]?.trick('wag');
+// ---------- messages from the main process ----------
+window.pets.on('speak', ({ pet, text, details, offer, offerLabel, offerScreen }) => {
+  say(pet, text, { details, offer, offerLabel, offerScreen, kind: 'ai' });
+  if (/^(done|deployed|all green|it'?s green|success)/i.test(text)) World.pets[pet]?.trick('wag');
 });
-window.pets.on('emote', ({ dog, action }) => { World.pets[dog]?.trick(action); });
-window.pets.on('status', ({ dog, text }) => {
-  setStatus(dog, text);
-  World.busy = !!(statusEls.raad || statusEls.spiky);
+window.pets.on('emote', ({ pet, action }) => { World.pets[pet]?.trick(action); });
+window.pets.on('status', ({ pet, text }) => {
+  if (!World.pets[pet]) return;
+  setStatus(pet, text);
+  World.busy = !!(statusEls.one || statusEls.two);
   chat.el?.classList.toggle('is-busy', World.busy);
-  const p = World.pets[dog];
-  if (text && p && !['held', 'beg'].includes(p.mode)) p.setMode(/sniff|search|files|grok/.test(text) ? 'sniff' : 'sit', 4);
+  const p = World.pets[pet];
+  if (text && !['held', 'beg'].includes(p.mode)) p.setMode(/sniff|search|files/.test(text) ? 'sniff' : 'sit', 4);
 });
-window.pets.on('perm-ask', askPerm);
+window.pets.on('perm-ask', ({ pet, ...req }) => askPerm({ ...req, petId: pet }));
 window.pets.on('perm-close', ({ id }) => closePerm(id));
-window.pets.on('open-chat', ({ withScreen, dog }) => openChat(dog || 'spiky', withScreen));
+window.pets.on('open-chat', ({ withScreen, pet }) => openChat(pet, withScreen));
+window.pets.on('create', () => openCreator());
 window.pets.on('window', onWindow);
 window.pets.on('idle', onIdle);
 window.pets.on('watching', setWatching);
 window.pets.on('settings', s => { applySettings(s); setWatching({ state: s.watch ? 'on' : 'off' }); });
 window.pets.on('point', ({ x, y }) => { spawn('emoji', x, y, '🐾'); });
 
-// ---------- tray icon (paw) ----------
+// ---------- tray icon (paw in your pet's colours) ----------
 function drawTrayIcon() {
+  const cfg = World.pets.one?.cfg;
   const c = document.createElement('canvas'); c.width = c.height = 32;
   const g = c.getContext('2d');
-  g.fillStyle = '#c98a33';
-  const dot = (x, y, r) => { g.beginPath(); g.ellipse(x, y, r, r * 1.15, 0, 0, Math.PI * 2); g.fill(); };
+  g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.fillStyle = cfg?.collar || '#0b6b5e';
+  const dot = (x, y, r) => { g.beginPath(); g.ellipse(x, y, r, r * 1.15, 0, 0, Math.PI * 2); g.stroke(); g.fill(); };
   dot(16, 21, 8); dot(7, 12, 3.6); dot(13, 7, 3.8); dot(20, 7, 3.8); dot(26, 12, 3.6);
-  g.fillStyle = '#1f1c22'; dot(16, 21, 3.2);
   window.pets.trayIcon(c.toDataURL());
+}
+
+/** Shows this pack on screen: pets, colours of their bubbles, tray icon. */
+function applyPack(pack) {
+  state.pack = pack;
+  setPack(pack, state.pets);
+  for (const p of allPets()) {
+    const c = PetConfig.luma(p.cfg.collar) > 0.6 ? PetConfig.shade(p.cfg.collar, -0.45) : p.cfg.collar; // readable behind white text
+    document.documentElement.style.setProperty(`--${p.id}`, c);
+  }
+  closeMenu();
+  if (chat.el && !World.pets[chat.petId]) { chat.el.remove(); chat.el = null; chat.petId = null; }
+  drawTrayIcon();
+  setWatching({ state: settings.watch ? 'on' : 'off' });
+}
+
+function greet(firstEver) {
+  if (firstEver) {
+    allPets().forEach((p, i) => { p.trick(p.calm ? 'sit' : 'dance'); setTimeout(() => sayLine(p, i ? 'hello' : 'intro', { sticky: true, kind: 'ai' }), 600 + i * 3500); });
+    confetti(innerWidth / 2, GROUND() - 120, 100);
+    return;
+  }
+  const last = state.stats.lastSeen ? new Date(state.stats.lastSeen) : null;
+  const away = last ? (Date.now() - last) / 3600000 : 0;
+  if (away > 20) { sayLine(helper(), 'back', {}, { n: away > 48 ? Math.round(away / 24) + ' days' : Math.round(away) + ' hours' }); helper().trick('zoomies'); }
+  else sayLine(pick(allPets()), 'hello');
+  const h = new Date().getHours();
+  const lastBrief = state.stats.lastBriefing ? new Date(state.stats.lastBriefing).toDateString() : '';
+  if (h >= 6 && h < 13 && lastBrief !== new Date().toDateString()) {
+    setTimeout(() => say(helper().id, 'Want your morning briefing? Calendar, email and what\'s pending ☀️', { offer: '__briefing__', offerLabel: 'Yes please', kind: 'ai' }), 4000);
+  }
 }
 
 // ---------- boot ----------
 (async () => {
   state = await window.pets.getState();
   applySettings(state.settings);
-  startPets(state);
-  drawTrayIcon();
-  setWatching({ state: settings.watch ? 'on' : 'off' });
-  timeTick(); setInterval(timeTick, 60000);
-  // hello, with memory of how long it's been
-  const last = state.stats.lastSeen ? new Date(state.stats.lastSeen) : null;
-  const firstEver = !last;
-  const away = last ? (Date.now() - last) / 3600000 : 0;
-  const h = new Date().getHours();
-  setTimeout(() => {
-    if (firstEver) {
-      say('spiky', 'HI!! I\'m Spiky! 🐾 I live here now! I help with writing, translating, errors and your morning briefing!', { sticky: true, kind: 'ai' });
-      setTimeout(() => say('raad', 'Raad. Security and operations. Click us for a menu, double-click to talk, or press Ctrl+Alt+Space. Want me to keep an eye on your screen? Click my 👁️.', { sticky: true, kind: 'ai' }), 3500);
-    } else if (away > 20) {
-      say('spiky', `YOU'RE BACK!! It's been ${away > 48 ? Math.round(away / 24) + ' days' : Math.round(away) + ' hours'}!! 😭🎉`);
-      World.pets.spiky.trick('zoomies');
-      setTimeout(() => say('raad', pick(LINES.raad.hello)), 2500);
-    } else say(pick(['raad', 'spiky']), pick(LINES[pick(['raad', 'spiky'])].hello));
-    const lastBrief = state.stats.lastBriefing ? new Date(state.stats.lastBriefing).toDateString() : '';
-    if (h >= 6 && h < 13 && lastBrief !== new Date().toDateString()) {
-      setTimeout(() => say('spiky', 'Sabah el kheir! Want your morning briefing? Calendar, emails and what\'s pending ☀️', { offer: '__briefing__', offerLabel: 'Yes please', kind: 'ai' }), firstEver ? 9000 : 4000);
-    }
-  }, 1200);
+  startLoop();
+  if (state.pack?.length) { applyPack(state.pack); setTimeout(() => greet(false), 1200); }
+  else { drawTrayIcon(); openCreator(); }
+  setInterval(timeTick, 60000); timeTick();
   window.pets.saveState({ lastSeen: new Date().toISOString() });
   setInterval(() => window.pets.saveState({ lastSeen: new Date().toISOString() }), 5 * 60000);
 })();
-

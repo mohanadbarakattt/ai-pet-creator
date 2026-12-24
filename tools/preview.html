@@ -1,33 +1,13 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Dog poses</title>
+<html><head><meta charset="utf-8"><title>Pet poses</title>
 <style>body{margin:0;background:#cfe3f0}canvas{display:block}</style></head>
-<body><canvas id="c" width="1200" height="560"></canvas>
-<script src="../renderer/dog.js"></script>
+<body><canvas id="c" width="1200" height="760"></canvas>
+<script src="../renderer/config.js"></script>
+<script src="../renderer/art.js"></script>
 <script>
 const ctx = document.getElementById('c').getContext('2d');
 const base = { sit:0, lie:0, beg:0, roll:0, jump:0, phase:0, stride:0, tail:0.4, tailSpeed:8, headTilt:0, headLook:0, mouth:0, eyes:0, ear:0.5, t:0 };
-const poses = [
-  ['stand', {}], ['walk', { stride:1, phase:1 }], ['sit', { sit:1 }], ['lie', { lie:1 }],
-  ['sleep', { lie:1, eyes:1, sleepHead:1, tail:0 }], ['beg', { beg:1, mouth:0.5, tongue:1 }],
-  ['bark', { mouth:1, ear:1 }], ['jump', { jump:30, stride:0.4 }], ['play dead', { roll:1, lie:1, sleepHead:1, eyes:1, tongue:1, mouth:0.4 }],
-  ['gallop', { stride:1, phase:0.6, gallop:1, ear:0, mouth:0.5 }], ['crouch (attack)', { crouch:1, ear:0, mouth:0.2, tail:0.9 }], ['leap', { jump:40, stride:0.6, mouth:1, ear:0 }],
-];
-const SC = 1.35;
-let t = 0;
-function frame() {
-  t += 1/60;
-  ctx.clearRect(0,0,1200,560);
-  ctx.font = '13px Segoe UI'; ctx.fillStyle = '#123';
-  poses.forEach(([name, p], i) => {
-    const col = i % 6, row = Math.floor(i / 6);
-    const x = 90 + col * 190, y = 150 + row * 250;
-    ctx.fillStyle = '#123'; ctx.fillText(name, x - 40, y + 25);
-    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fillRect(x - 80, y, 160, 1); ctx.fillRect(x - 40, y + 95, 160, 1); // ground lines
-    const ph = p.stride ? t * 9 : 0;
-    drawDog(ctx, 'raad', x, y, 1, SC, { ...base, ...p, phase: (p.phase||0) + ph, t });
-    drawDog(ctx, 'spiky', x + 40, y + 95, -1, 0.7, { ...base, ...p, phase: (p.phase||0) + ph, t });
-  });
-  requestAnimationFrame(frame);
-}
-frame();
+const poses = [['stand', {}], ['run', { stride:1, phase:1, gallop:1, mouth:.5 }], ['sit', { sit:1 }], ['sleep', { lie:1, eyes:1, sleepHead:1, tail:0 }], ['beg', { beg:1, mouth:0.5, tongue:1 }], ['bark', { mouth:1, ear:1 }]];
+const pets = [{ species:'dog' }, { species:'dog', build:'slim', markings:'socks', ears:'drop', tail:'curl', coat:'#2b2830', marks:'#c4703a' }, { species:'cat', coat:'#8b8f9a', marks:'#eceef2' }, { species:'fox', coat:'#e07b39', marks:'#fff1e0' }, { species:'rabbit', coat:'#f3ece0', marks:'#ffffff' }, { species:'cat', build:'round', markings:'plain', coat:'#1f1c22' }].map(p => PetConfig.lookOf(PetConfig.cleanPet(p)));
+pets.forEach((B, r) => poses.forEach(([, p], c) => drawPet(ctx, B, 100 + c * 195, 118 + r * 124, 1, 1.15, { ...base, ...p, t: 1 })));
 </script></body></html>

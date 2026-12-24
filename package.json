@@ -1,12 +1,12 @@
 {
-  "name": "raad-and-spiky",
-  "version": "1.0.0",
+  "name": "ai-pet-creator",
+  "version": "2.0.0",
   "private": true,
-  "description": "Two desktop dogs with Claude as their brain",
+  "description": "Create your own AI desktop pet: pick the animal, look and personality, and it works for you with Claude as its brain",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/safety.test.js"
+    "test": "node --test test/safety.test.js test/pets.test.js"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.335",
@@ -15,5 +15,5 @@
   },
   "license": "MIT",
   "author": "Mohanad Barakat",
-  "repository": "github:mohanadbarakattt/raad-and-spiky"
+  "repository": "github:mohanadbarakattt/ai-pet-creator"
 }

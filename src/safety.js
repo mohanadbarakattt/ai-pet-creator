@@ -1,4 +1,4 @@
-// Decides which tool calls the dogs may make on their own and which need a click from the boss.
+// Decides which tool calls the pets may make on their own and which need a click from the user.
 // Rule of thumb: looking, reading and searching are free; anything that changes, sends,
 // deletes, installs, buys or types into other apps asks first.
 
@@ -18,7 +18,7 @@ const ALWAYS_ASK_PET_TOOLS = new Set(['click', 'type_text', 'press_keys']);
 const READ_VERB = /(^|__)(get|list|search|read|fetch|query|count|aggregate|describe|download_file_content|view)[_a-z]*$/i;
 // ...unless the name also says it changes something (e.g. get_or_create_drive).
 const WRITE_WORD = /create|update|delete|remove|set_|add_|write|send|buy|pay|refund|transfer|cancel|trash|share|upload|purchase|invite/i;
-// Connector tools we never let the dogs call, even with a click: sending and paying are the boss's job.
+// Connector tools we never let the pets call, even with a click: sending and paying are the user's job.
 const NEVER_MCP = /(__send_|__forward$|__reply$|__buy_|__purchase|__refund|__transfer|__pay_|__delete_|__trash_|__cancel_membership)/i;
 
 // A shell command is free only if every piece of it is a known read-only command.
