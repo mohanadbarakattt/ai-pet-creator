@@ -70,3 +70,6 @@ Any Claude Code session on your laptop can use your pet's eyes and hands. The br
 To add an animal, copy one line in `SPECIES`, change the numbers, and open `tools/preview.html` to see it in every pose. A new personality needs a line in `PERSONALITIES` and its own set in `lines.js`; `npm test` tells you if anything is missing.
 
 Your pets and their memory are saved in `%APPDATA%\ai-pet-creator\state.json`. If you use [grok-hq](https://github.com/mohanadbarakattt/grok-hq), your pet can also search your work across AI tools.
+
+
+Like this? Tip $5 in crypto: https://nowpayments.io/payment/?iid=5335075414
